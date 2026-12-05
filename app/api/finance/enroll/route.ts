@@ -59,7 +59,8 @@ export async function POST(request: Request) {
     p_family_id: family.familyId,
     p_owner_label: ownerLabel,
     p_provider_enrollment_id: enrollment.id,
-    p_institution_name: enrollment.institution?.name ?? "",
+    // null, not "": the function keeps the stored name when Teller sends none.
+    p_institution_name: enrollment.institution?.name?.trim() || null,
     p_access_token: accessToken,
   });
   if (error || typeof enrollmentId !== "string") {

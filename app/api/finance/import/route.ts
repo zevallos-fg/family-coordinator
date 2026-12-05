@@ -66,7 +66,9 @@ export async function POST(request: Request) {
       source === "rocket_money"
         ? parseRocketMoney(text)
         : parseBofaStatement(text, {
-            name: String(form.get("accountName") ?? "").trim() || "BofA checking",
+            // A statement doesn't say whose account it is. Without a name, the
+            // owner keeps Fernando's and Yenny's statements in separate accounts.
+            name: String(form.get("accountName") ?? "").trim() || `BofA checking (${ownerLabel})`,
             last_four: String(form.get("accountLastFour") ?? "").replace(/\D/g, "").slice(-4) || null,
           });
   } catch (e) {

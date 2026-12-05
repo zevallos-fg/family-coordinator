@@ -135,7 +135,9 @@ export function BillsSection({ due, dueError, bills, billsError, checkingCashCen
                       {b.paid === null && <Badge>Can&apos;t tell if paid</Badge>}
                     </span>
                     <span className="mt-0.5 block text-[11px] text-stone-500">
-                      {b.due_on ? `${shortDate(b.due_on)}, ${relativeDay(today, b.due_on)}` : "Due date unknown"}
+                      {b.due_on
+                        ? `${b.due_on < today && b.paid !== true ? "Overdue: " : ""}${shortDate(b.due_on)}, ${relativeDay(today, b.due_on)}`
+                        : "Due date unknown"}
                       {b.owner_label && ` · ${b.owner_label}`}
                       {b.paid === null && " · add how it shows on the statement so it can be marked paid"}
                     </span>

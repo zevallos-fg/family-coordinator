@@ -4621,7 +4621,7 @@ export type FinanceFunctions = {
       p_family_id: string
       p_owner_label: string
       p_provider_enrollment_id: string
-      p_institution_name: string
+      p_institution_name: string | null
       p_access_token: string
     }
     Returns: string
@@ -4924,7 +4924,7 @@ type FinFunctions = {
       p_family_id: string
       p_owner_label: string
       p_provider_enrollment_id: string
-      p_institution_name: string
+      p_institution_name: string | null
       p_access_token: string
     }
     Returns: string

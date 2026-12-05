@@ -367,11 +367,13 @@ select m.family_id, m.month, g.key as group_key, g.label, g.is_household,
 
 -- A silent dead feed is the failure this exists to catch: an open account with
 -- neither a transaction nor a successful sync in 10 days is stale. An account
--- with neither, ever, is stale too.
+-- with neither, ever, is stale too. Import-only accounts (no enrollment) are
+-- never stale: nothing is supposed to refresh them.
 create or replace view public.v_fin_account_coverage with (security_invoker = true) as
 select a.family_id, a.id as account_id, a.name, a.owner_label, a.institution_name,
        l.last_txn_on, e.last_synced_at,
        (a.status = 'open'
+        and a.enrollment_id is not null
         and coalesce(greatest(l.last_txn_on, (e.last_synced_at at time zone z.tz)::date), '-infinity'::date)
             < (now() at time zone z.tz)::date - 10) as is_stale
   from public.fin_accounts a
@@ -487,36 +489,39 @@ select d.family_id, d.id as debt_id, d.name, d.apr_bps, b.balance_cents, d.min_p
  where d.is_active
    and (b.balance_cents is null or b.balance_cents > 0);
 
--- Next occurrence of each active bill, if it falls within 14 days. The cycle
--- runs from the day after the previous due date to this one; paid = an
--- outgoing transaction whose description contains match_text in that cycle.
--- paid is null when the bill has no match_text: unknown, not unpaid.
+-- Bills to look at now: every occurrence due in the next 14 days, plus any
+-- occurrence from the last 10 days that is still unpaid (a missed bill stays on
+-- the list as overdue instead of vanishing the day after it was due). A bill is
+-- paid when an outgoing transaction containing match_text posts between 20 days
+-- before and 10 days after its due date, so an autopay that lands a day or two
+-- late still counts for the right month. paid is null when the bill has no
+-- match_text: unknown, not unpaid.
 create or replace view public.v_fin_bills_due with (security_invoker = true) as
-select b.family_id, b.id as bill_id, b.name, b.owner_label, n.due_on, b.amount_cents, b.autopay,
-       case when nullif(trim(b.match_text), '') is null then null
-            else exists (select 1 from public.fin_transactions t
-                          where t.family_id = b.family_id
-                            and t.amount_cents > 0
-                            and strpos(upper(t.description), upper(trim(b.match_text))) > 0
-                            and t.posted_on > n.prev_due_on
-                            and t.posted_on <= n.due_on)
-       end as paid
+select b.family_id, b.id as bill_id, b.name, b.owner_label, c.due_on, b.amount_cents, b.autopay,
+       p.paid,
+       (c.due_on < z.today and p.paid is distinct from true) as is_overdue
   from public.fin_bills b
   cross join lateral (
     select (now() at time zone coalesce((select f.timezone from public.families f where f.id = b.family_id),
                                         'America/New_York'))::date as today
   ) z
   cross join lateral (
-    select public.fn_fin_occurrence(z.today, b.due_day) as this_occ,
-           public.fn_fin_occurrence((z.today::timestamp - interval '1 month')::date, b.due_day) as prev_occ,
-           public.fn_fin_occurrence((z.today::timestamp + interval '1 month')::date, b.due_day) as next_occ
-  ) o
+    select distinct public.fn_fin_occurrence((z.today::timestamp + make_interval(months => k))::date, b.due_day) as due_on
+      from generate_series(-1, 1) as k
+  ) c
   cross join lateral (
-    select case when o.this_occ >= z.today then o.this_occ else o.next_occ end as due_on,
-           case when o.this_occ >= z.today then o.prev_occ else o.this_occ end as prev_due_on
-  ) n
+    select case when nullif(trim(b.match_text), '') is null then null
+                else exists (select 1 from public.fin_transactions t
+                              where t.family_id = b.family_id
+                                and t.amount_cents > 0
+                                and strpos(upper(t.description), upper(trim(b.match_text))) > 0
+                                and t.posted_on >  c.due_on - 20
+                                and t.posted_on <= c.due_on + 10)
+           end as paid
+  ) p
  where b.is_active
-   and n.due_on <= z.today + 14;
+   and (   (c.due_on >= z.today and c.due_on <= z.today + 14)
+        or (c.due_on <  z.today and c.due_on >= z.today - 10 and p.paid is distinct from true));
 
 revoke all on public.v_fin_monthly_by_group, public.v_fin_account_coverage, public.v_fin_pass_through_unmatched,
   public.v_fin_debt_summary, public.v_fin_payoff_order, public.v_fin_bills_due
@@ -587,7 +592,7 @@ begin
     update public.fin_enrollments
        set vault_secret_id = v_secret,
            owner_label = trim(p_owner_label),
-           institution_name = coalesce(p_institution_name, institution_name),
+           institution_name = coalesce(nullif(trim(p_institution_name), ''), institution_name),
            linked_by_user_id = coalesce(v_user, linked_by_user_id),
            status = 'active',
            last_error = null
@@ -639,7 +644,9 @@ as $$
 declare
   v_ok boolean;
 begin
-  if nullif(p_secret, '') is null then
+  -- Anyone holding the public anon key can call this, so it must not work as a
+  -- guessing oracle for a short secret: the Vault secret is 32+ characters.
+  if p_secret is null or length(p_secret) < 32 then
     return false;
   end if;
   select exists (select 1 from vault.decrypted_secrets
@@ -776,7 +783,8 @@ grant execute on function public.fn_fin_seed_groups(uuid) to authenticated, serv
 --   40  lenders.
 --   50  card payments, payroll and transfers between our own accounts.
 --  100  merchants.
---  150  bare AUTOPAY, last, so "<biller> AUTOPAY" keeps the biller's group.
+--  (no bare AUTOPAY rule: an unknown "<biller> AUTOPAY" goes to Needs review
+--   instead of silently leaving spending.)
 -- 'CREDIT CRD DES:EPAY' is added beside the contract's 'CREDIT CRD EPAY'
 -- because Bank of America writes it as 'CHASE CREDIT CRD DES:EPAY ID:...'.
 -- Skips any (match_text, group_key) the family already has.
@@ -871,8 +879,7 @@ begin
       (100, 'NETFLIX',                                  'subscriptions'),
       (100, 'SPOTIFY',                                  'subscriptions'),
       (100, 'ROCKET MONEY',                             'subscriptions'),
-      (100, 'APPLE.COM/BILL',                           'subscriptions'),
-      (150, 'AUTOPAY',                                  'not_spending')
+      (100, 'APPLE.COM/BILL',                           'subscriptions')
     ) as r(priority, match_text, group_key)
    where not exists (select 1 from public.fin_rules x
                       where x.family_id = p_family_id

@@ -291,9 +291,9 @@ const directErr = await as("authenticated", FERNANDO, () =>
 check("client cannot insert into fin_enrollments directly", /permission denied/.test(directErr || ""), directErr);
 
 console.log("\nSync secret");
-await q(`select vault.create_secret('cron-secret-xyz', 'finance_sync_secret', 'test')`);
-const secret = await as("anon", null, async () => one(`select fn_fin_check_sync_secret('cron-secret-xyz') as ok,
-  fn_fin_check_sync_secret('wrong') as bad, fn_fin_check_sync_secret('') as empty, fn_fin_check_sync_secret(null) as nul`));
+await q(`select vault.create_secret('cron-secret-0123456789abcdef0123456789', 'finance_sync_secret', 'test')`);
+const secret = await as("anon", null, async () => one(`select fn_fin_check_sync_secret('cron-secret-0123456789abcdef0123456789') as ok,
+  fn_fin_check_sync_secret('cron-secret-0123456789abcdef01234567XX') as bad, fn_fin_check_sync_secret('short') as short, fn_fin_check_sync_secret('') as empty, fn_fin_check_sync_secret(null) as nul`));
 check("check_sync_secret: right=true, wrong/empty/null=false",
   secret.ok === true && secret.bad === false && secret.empty === false && secret.nul === false, secret);
 
@@ -506,14 +506,18 @@ await as("authenticated", FERNANDO, async () => {
   check("payoff order: highest APR first, unknown APR last, paid-off dropped",
     JSON.stringify(po.map((r) => r.name)) === JSON.stringify(["Cap One-Venture", "LendingClub", "Hernan loan"]), po);
 
-  const bd = await q(`select name, due_on::text, paid, autopay from v_fin_bills_due where family_id = $1 order by name`, [FAM_A]);
+  const bd = await q(`select name, due_on::text, paid, autopay, is_overdue from v_fin_bills_due where family_id = $1 order by name`, [FAM_A]);
+  const today = (await one(`select current_date::text as d`)).d;
   const b = Object.fromEntries(bd.map((r) => [r.name, r]));
   console.log("    bills_due:", bd.map((r) => `${r.name} ${r.due_on} paid=${r.paid}`).join(", "));
   check("bills due: next occurrence within 14 days computed", b.Rent && b.Rent.due_on === (await day(3)), b.Rent);
   check("bills due: matching transaction this cycle = paid", b.Rent && b.Rent.paid === true && b.Rent.autopay === true, b.Rent);
   check("bills due: no matching transaction = unpaid", b.LendingClub && b.LendingClub.paid === false, b.LendingClub);
   check("bills due: no match_text = paid null (unknown)", b.Doula && b.Doula.paid === null, b.Doula);
-  check("bills due: bill 20 days out is not listed", !b["Far away"], bd);
+  check("bills due: bill 20 days out is not listed for its next occurrence",
+    !bd.some((r) => r.name === "Far away" && r.due_on > today), bd);
+  check("bills due: an unpaid occurrence from the last 10 days stays listed as overdue",
+    bd.some((r) => r.name === "Far away" && r.due_on < today && r.paid === false), bd);
 });
 
 // due-day clamping

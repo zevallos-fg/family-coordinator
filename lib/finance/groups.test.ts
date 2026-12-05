@@ -31,13 +31,13 @@ describe("seed rules on the household's real descriptions", () => {
     expect(group("OVERDRAFT PROTECTION FROM SAV 1234")).toBe("not_spending");
   });
 
-  it("bare AUTOPAY runs last, so a biller's autopay keeps the biller's group", () => {
+  it("has no bare AUTOPAY rule: a known biller keeps its group, an unknown one needs review", () => {
     expect(group("FPL DIRECT DEBIT AUTOPAY")).toBe("housing");
-    expect(group("SOME LENDER AUTOPAY")).toBe("not_spending");
+    expect(group("SOME LENDER AUTOPAY")).toBeNull();
   });
 
-  it("is the same 79 rules fn_fin_seed_rules writes", () => {
-    expect(SEED_RULES).toHaveLength(79);
+  it("is the same 78 rules fn_fin_seed_rules writes", () => {
+    expect(SEED_RULES).toHaveLength(78);
   });
 
   it("matching is case-insensitive", () => {

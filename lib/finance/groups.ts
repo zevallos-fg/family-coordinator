@@ -153,7 +153,8 @@ export function reapplyRules(
  * and priority), so tests run against what a family actually gets:
  *   10 LOAN REPAYMENT (beats the pass-through Zelles) · 20 interest and fees ·
  *   30 pension pass-through · 40 lenders · 50 card payments, payroll, own
- *   transfers · 100 merchants · 150 bare AUTOPAY, last.
+ *   transfers · 100 merchants. No bare AUTOPAY rule: an unknown biller's
+ *   autopay goes to Needs review instead of leaving spending.
  * Both 'CREDIT CRD EPAY' (contract) and 'CREDIT CRD DES:EPAY' (what the bank
  * actually writes) are seeded.
  */
@@ -187,5 +188,4 @@ export const SEED_RULES: readonly Rule[] = [
   ...seed(100, "transport", ["COSTCO GAS", "CHEVRON", "SHELL", "EXXON", "CAR WASH", "PARKING", "SUNPASS"]),
   ...seed(100, "dining", ["CHIPOTLE", "STARBUCKS", "SHAKE SHACK", "TST*", "SQ *", "BURGER KING"]),
   ...seed(100, "subscriptions", ["HULU", "NETFLIX", "SPOTIFY", "ROCKET MONEY", "APPLE.COM/BILL"]),
-  ...seed(150, "not_spending", ["AUTOPAY"]),
 ];
