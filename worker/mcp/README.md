@@ -56,10 +56,12 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 ## Tools
 
-Append-only, with one exception: `mark_done` calls the same two RPCs the Now
+Append-only, with two exceptions. `mark_done` calls the same two RPCs the Now
 screen's tick calls (`fn_chore_done`, `fn_task_done`), which update a chore's
 last-done date or a task's status. Both are SECURITY INVOKER, so RLS binds them to
-the connector's user. No DELETE, no SQL passthrough, no schema access.
+the connector's user. `log_debt_balance` with `apr_percent` updates that one
+debt's `fin_debts.apr_bps` (a PATCH filtered by id and family, as the user, through
+RLS). No DELETE, no SQL passthrough, no schema access.
 
 | Tool | Writes to / reads |
 |---|---|
@@ -73,6 +75,9 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 | `whats_due` | reads `v_whats_due` |
 | `add_grocery` | `grocery_items` |
 | `add_chore` | `maintenance` |
+| `finance_brief` | reads `v_fin_debt_summary`, `v_fin_payoff_order` (top 3), `v_fin_bills_due`, `v_fin_monthly_by_group` (this month, family's time zone), `v_fin_account_coverage` (stale only), `v_fin_pass_through_unmatched` (count) — numbers from the database, formatted from cents, never recomputed |
+| `log_debt_balance` | `fin_debt_snapshots` (source `manual`); optional `apr_percent` updates `fin_debts.apr_bps`. Debt matched by name; no match or several changes nothing and returns the candidates. `as_of` required, never defaulted |
+| `add_bill` | `fin_bills` (an active bill with the same name changes nothing and is returned) |
 | `family_brief` | reads `fn_family_brief` — the whole family's current state, computed by the database |
 | `log_feed` | `baby_events` (feed; breast sides or bottle in ml/oz/g) |
 | `log_diaper` | `baby_events` (diaper) |
@@ -101,6 +106,11 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 The baby-log tools build their rows with `src/baby.ts`, which is tested against
 the app's own builders (`src/baby.test.ts`, run by the app's vitest): a feed
 told to Claude and a feed tapped in the app are byte-for-byte the same row.
+
+Money goes in as dollars and is stored as integer cents (`src/finance.ts`). Dollars
+are parsed as decimal text and assembled with BigInt, never multiplied as a float —
+`19.99 * 100` is `1998.9999999999998` — and more than two decimal places is refused
+rather than rounded. Tested in `src/finance.test.ts`.
 
 **A child's weight is a `log_growth`, never a `remember_fact`.** Before these
 tools existed, the first two weights went to memory and never reached Growth.
