@@ -1,4 +1,5 @@
 import "server-only";
+import { isAllowedTellerPath } from "./teller-scope";
 
 import { Agent, request as httpsRequest } from "node:https";
 import { withRetry } from "@/lib/with-retry";
@@ -136,6 +137,11 @@ const TIMEOUT_MS = 30_000;
 function getJson<T>(config: TellerConfig, token: string, path: string): Promise<T> {
   const url = new URL(path, TELLER_BASE_URL);
   if (url.origin !== TELLER_BASE_URL) throw new TellerError("Refusing a non-Teller URL", 0, "client.bad_url");
+  // Read-only by construction: anything outside accounts, transactions and
+  // balances (payments, identity, verify) is refused before a request is made.
+  if (!isAllowedTellerPath(url.pathname)) {
+    throw new TellerError("Refusing a Teller endpoint outside the read-only scope", 0, "client.out_of_scope");
+  }
 
   return new Promise<T>((resolve, reject) => {
     const req = httpsRequest(

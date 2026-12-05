@@ -52,6 +52,25 @@ jobs:
             exit 1
           fi
 
+      # The finance module holds bank access. It must stay read-only: Connect asks
+      # for transactions and balance only, and the Teller client only issues GET
+      # to accounts/transactions/balances (lib/finance/teller-scope.ts). This fails
+      # the build if anyone adds a payments/identity/verify product or a non-GET
+      # Teller call, before a reviewer has to notice.
+      - name: Finance stays read-only
+        run: |
+          fail=0
+          if grep -nE '"(payments|identity|verify|verify\.instant)"' lib/finance/teller-scope.ts components/finance/TellerConnectButton.tsx; then
+            echo "::error::A Teller product beyond transactions/balance was added."; fail=1
+          fi
+          if grep -nE 'method: *"(POST|PUT|PATCH|DELETE)"' lib/finance/teller.ts; then
+            echo "::error::lib/finance/teller.ts issues a non-GET request to Teller."; fail=1
+          fi
+          if grep -rnE 'products: *\[' components lib app --include=*.ts --include=*.tsx | grep -v 'READ_ONLY_PRODUCTS'; then
+            echo "::error::Teller products must come from READ_ONLY_PRODUCTS."; fail=1
+          fi
+          exit $fail
+
       # Cheapest check here and the one with the worst failure mode behind it, so
       # it runs before anything slow. Production carried three migrations with no
       # file for months — one of them the entire baby lane — and ten files that
@@ -116,6 +135,22 @@ jobs:
   # to be turned into an output by a job that can. The comparison happens inside
   # the expression, so what lands in the environment is the string "true" or
   # "false" and never the key itself.
+  # The repository is public: a committed secret is exposed the moment it is
+  # pushed. Gitleaks scans every commit in the push or PR for keys, tokens and
+  # private keys (Teller certificates, Supabase service-role keys, op:// targets
+  # resolved by mistake) and fails the build on a hit.
+  secret-scan:
+    name: secret scan
+    timeout-minutes: 5
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   gate:
     name: e2e prerequisites
     runs-on: ubuntu-latest

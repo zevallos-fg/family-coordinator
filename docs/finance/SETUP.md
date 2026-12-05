@@ -7,6 +7,7 @@ Nothing in this branch touches production until these steps are done, in order.
 1. Sign up at teller.io and create an application. Note the Application ID.
 2. Download the client certificate and private key from the Teller dashboard.
    Sandbox does not need them; development and production do.
+3. In the application settings, confirm the Payments product is **not** enabled.
 
 ## 2. Vercel environment variables
 
@@ -15,10 +16,21 @@ Nothing in this branch touches production until these steps are done, in order.
 | `NEXT_PUBLIC_TELLER_APP_ID` | the Application ID |
 | `NEXT_PUBLIC_TELLER_ENV` | `sandbox`, later `development` |
 | `TELLER_ENV` | same as above |
-| `TELLER_CERT_B64` | `base64 -w0 certificate.pem` (development and production only) |
-| `TELLER_KEY_B64` | `base64 -w0 private_key.pem` (development and production only) |
+| `TELLER_CERT_B64` | base64 of certificate.pem, kept in 1Password (development and production only) |
+| `TELLER_KEY_B64` | base64 of private_key.pem, kept in 1Password (development and production only) |
 
 `SUPABASE_SERVICE_ROLE_KEY` must already be set: the sync needs it to read tokens from Vault.
+
+Store the three secrets in 1Password, never on disk. In PowerShell, base64 each PEM straight into the
+clipboard, paste it into the 1Password item, then delete the downloaded PEM files:
+
+```powershell
+[Convert]::ToBase64String([IO.File]::ReadAllBytes("certificate.pem")) | Set-Clipboard
+```
+
+Then push them to Vercel as Sensitive variables with
+`.\scripts\finance\push-vercel-secrets.ps1 -Environment preview` (and `production`). Set the two
+`NEXT_PUBLIC_*` values and `TELLER_ENV` in the dashboard; they are not secrets. See `SECURITY.md`.
 
 ## 3. Database
 

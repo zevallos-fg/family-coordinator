@@ -1,5 +1,6 @@
 "use client";
 
+import { READ_ONLY_PRODUCTS } from "@/lib/finance/teller-scope";
 import { useRef, useState, useTransition } from "react";
 import Script from "next/script";
 import { useRouter } from "next/navigation";
@@ -104,7 +105,7 @@ export function TellerConnectButton({ appId, environment }: { appId: string; env
     instance.current = tc.setup({
       applicationId: appId,
       environment,
-      products: ["transactions", "balance"],
+      products: [...READ_ONLY_PRODUCTS],
       selectAccount: "disabled",
       onSuccess: (result) => void enroll(result, ownerLabel),
       onExit: () => setStep((s) => (s === "open" ? "idle" : s)),
