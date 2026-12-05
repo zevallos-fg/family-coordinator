@@ -1,0 +1,353 @@
+"use server";
+
+import { revalidatePath } from "next/cache";
+import * as Sentry from "@sentry/nextjs";
+
+import { ok, err } from "@/lib/skill-action-result";
+import type { ActionResult } from "@/lib/skill-action-result";
+import { familyForAction } from "@/lib/auth/current-family";
+import { financeClient } from "@/lib/finance/ui-server";
+import {
+  isDebtKind,
+  isMissingRelation,
+  isOwnerLabel,
+  localDate,
+  parseAprToBps,
+  parseDollarsToCents,
+  parseDueDay,
+} from "@/lib/finance/ui";
+
+const PATH = "/finance";
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const GROUP_KEY = /^[a-z0-9_]{1,40}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+type DbError = { code?: string; message: string };
+
+/** One sentence per failure, with "the tables aren't there" kept apart from "the write failed". */
+function dbFailure(action: string, what: string, error: DbError): ActionResult<never> {
+  if (isMissingRelation(error)) {
+    return err(
+      "not_set_up",
+      `Couldn't ${what}: the money tables aren't set up in this database yet.`,
+      error.message
+    );
+  }
+  if (error.code === "P0002") {
+    return err("not_found", `Couldn't ${what}: it isn't visible to this household any more. Reload and try again.`, error.message);
+  }
+  if (error.code === "23503") {
+    // Foreign key: an unknown group key, or an id from another household.
+    return err("bad_reference", `Couldn't ${what}: ${error.message}`, error.message);
+  }
+  if (error.code === "42501") {
+    return err("forbidden", `Couldn't ${what}: this account isn't allowed to change it.`, error.message);
+  }
+  Sentry.captureException(new Error(error.message), { extra: { action, code: error.code } });
+  return err("db_error", `Couldn't ${what}. Nothing was changed. Try again.`, error.message);
+}
+
+/** RLS filters an update it refuses down to zero rows, with no error. Say so instead of "saved". */
+function notChanged(what: string): ActionResult<never> {
+  return err("not_found", `Couldn't find ${what} in this household, so nothing was changed. Reload and try again.`, "0 rows updated");
+}
+
+function unexpected(action: string, error: unknown): ActionResult<never> {
+  Sentry.captureException(error, { extra: { action } });
+  return err("unknown", "Something went wrong, so nothing was saved. Try again.", String(error));
+}
+
+function field(formData: FormData, name: string): string {
+  const v = formData.get(name);
+  return typeof v === "string" ? v.trim() : "";
+}
+
+function optionalId(formData: FormData, name: string): string | null | "invalid" {
+  const v = field(formData, name);
+  if (v === "") return null;
+  return UUID.test(v) ? v : "invalid";
+}
+
+async function context() {
+  const family = await familyForAction();
+  if (!family.ok) return { ok: false as const, result: err("no_family", family.error, family.error) };
+  const supabase = await financeClient();
+  return { ok: true as const, supabase, familyId: family.context.familyId, userId: family.context.userId };
+}
+
+// ---------------------------------------------------------------------------
+// Debts
+// ---------------------------------------------------------------------------
+
+/** Create a debt, or update it when the form carries an `id`. */
+export async function saveDebt(formData: FormData): Promise<ActionResult<{ id: string }>> {
+  try {
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+
+    const id = optionalId(formData, "id");
+    const name = field(formData, "name");
+    const kind = field(formData, "kind");
+    const owner = field(formData, "owner_label");
+    const apr = parseAprToBps(field(formData, "apr"));
+    const minPayment = parseDollarsToCents(field(formData, "min_payment"));
+    const dueDay = parseDueDay(field(formData, "due_day"));
+    const limit = parseDollarsToCents(field(formData, "credit_limit"));
+    const accountId = optionalId(formData, "account_id");
+
+    if (id === "invalid") return err("invalid_input", "That debt couldn't be found. Reload and try again.", "bad id");
+    if (!name) return err("invalid_input", "Give the debt a name, like the card or lender.", "name missing");
+    if (!isDebtKind(kind)) return err("invalid_input", "Pick what kind of debt this is.", `kind=${kind}`);
+    if (!isOwnerLabel(owner)) return err("invalid_input", "Pick whose debt this is.", `owner=${owner}`);
+    if (!apr.ok) return err("invalid_input", apr.reason, "apr");
+    if (!minPayment.ok) return err("invalid_input", `Minimum payment: ${minPayment.reason}`, "min_payment");
+    if (!dueDay.ok) return err("invalid_input", dueDay.reason, "due_day");
+    if (!limit.ok) return err("invalid_input", `Credit limit: ${limit.reason}`, "credit_limit");
+    if (accountId === "invalid") return err("invalid_input", "That linked account couldn't be found.", "bad account id");
+
+    const values = {
+      name,
+      kind,
+      owner_label: owner,
+      apr_bps: apr.value,
+      min_payment_cents: minPayment.value,
+      due_day: dueDay.value,
+      credit_limit_cents: limit.value,
+      account_id: accountId,
+    };
+
+    if (id) {
+      const { data, error } = await ctx.supabase
+        .from("fin_debts")
+        .update(values)
+        .eq("id", id)
+        .eq("family_id", ctx.familyId)
+        .select("id");
+      if (error) return dbFailure("saveDebt", "save that debt", error);
+      if (!data || data.length === 0) return notChanged("that debt");
+      revalidatePath(PATH);
+      return ok({ id });
+    }
+
+    const { data, error } = await ctx.supabase
+      .from("fin_debts")
+      .insert({ ...values, family_id: ctx.familyId })
+      .select("id")
+      .single();
+    if (error) return dbFailure("saveDebt", "add that debt", error);
+    revalidatePath(PATH);
+    return ok({ id: data.id });
+  } catch (e) {
+    return unexpected("saveDebt", e);
+  }
+}
+
+/** Hide a debt (paid off, closed) or bring it back. Used by Remove and its Undo. */
+export async function setDebtActive(id: string, active: boolean): Promise<ActionResult<void>> {
+  try {
+    if (!UUID.test(id)) return err("invalid_input", "That debt couldn't be found.", "bad id");
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { data, error } = await ctx.supabase
+      .from("fin_debts")
+      .update({ is_active: active })
+      .eq("id", id)
+      .eq("family_id", ctx.familyId)
+      .select("id");
+    if (error) return dbFailure("setDebtActive", active ? "restore that debt" : "remove that debt", error);
+    if (!data || data.length === 0) return notChanged("that debt");
+    revalidatePath(PATH);
+    return ok(undefined as void);
+  } catch (e) {
+    return unexpected("setDebtActive", e);
+  }
+}
+
+/**
+ * Log a balance for a debt on a date (default today). One manual figure per
+ * debt per day: logging again the same day corrects it rather than adding a
+ * second row, which is what the unique (debt_id, as_of, source) key implies.
+ */
+export async function logDebtSnapshot(formData: FormData): Promise<ActionResult<{ debtId: string }>> {
+  try {
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+
+    const debtId = field(formData, "debt_id");
+    const balance = parseDollarsToCents(field(formData, "balance"));
+    const asOf = field(formData, "as_of") || localDate(new Date());
+
+    if (!UUID.test(debtId)) return err("invalid_input", "Pick which debt this balance is for.", "bad debt id");
+    if (!balance.ok) return err("invalid_input", balance.reason, "balance");
+    if (balance.value === null) return err("invalid_input", "Enter the balance owed today (0 if it's paid off).", "balance missing");
+    if (!ISO_DATE.test(asOf)) return err("invalid_input", "Pick the date of that balance.", `as_of=${asOf}`);
+    if (asOf > localDate(new Date())) return err("invalid_input", "That date is in the future.", `as_of=${asOf}`);
+
+    const { error } = await ctx.supabase.from("fin_debt_snapshots").upsert(
+      {
+        family_id: ctx.familyId,
+        debt_id: debtId,
+        as_of: asOf,
+        balance_cents: balance.value,
+        source: "manual",
+      },
+      { onConflict: "debt_id,as_of,source" }
+    );
+    if (error) return dbFailure("logDebtSnapshot", "log that balance", error);
+    revalidatePath(PATH);
+    return ok({ debtId });
+  } catch (e) {
+    return unexpected("logDebtSnapshot", e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bills
+// ---------------------------------------------------------------------------
+
+/** Create a bill, or update it when the form carries an `id`. */
+export async function saveBill(formData: FormData): Promise<ActionResult<{ id: string }>> {
+  try {
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+
+    const id = optionalId(formData, "id");
+    const name = field(formData, "name");
+    const owner = field(formData, "owner_label");
+    const amount = parseDollarsToCents(field(formData, "amount"));
+    const dueDay = parseDueDay(field(formData, "due_day"), true);
+    const autopay = formData.get("autopay") === "on" || formData.get("autopay") === "true";
+    const payFrom = optionalId(formData, "pay_from_account_id");
+    const debtId = optionalId(formData, "debt_id");
+    const matchText = field(formData, "match_text") || null;
+
+    if (id === "invalid") return err("invalid_input", "That bill couldn't be found. Reload and try again.", "bad id");
+    if (!name) return err("invalid_input", "Give the bill a name.", "name missing");
+    if (!isOwnerLabel(owner)) return err("invalid_input", "Pick whose bill this is.", `owner=${owner}`);
+    if (!amount.ok) return err("invalid_input", `Amount: ${amount.reason}`, "amount");
+    if (!dueDay.ok) return err("invalid_input", dueDay.reason, "due_day");
+    if (payFrom === "invalid") return err("invalid_input", "That pay-from account couldn't be found.", "bad account id");
+    if (debtId === "invalid") return err("invalid_input", "That linked debt couldn't be found.", "bad debt id");
+
+    const values = {
+      name,
+      owner_label: owner,
+      amount_cents: amount.value,
+      due_day: dueDay.value as number,
+      autopay,
+      pay_from_account_id: payFrom,
+      debt_id: debtId,
+      match_text: matchText,
+    };
+
+    if (id) {
+      const { data, error } = await ctx.supabase
+        .from("fin_bills")
+        .update(values)
+        .eq("id", id)
+        .eq("family_id", ctx.familyId)
+        .select("id");
+      if (error) return dbFailure("saveBill", "save that bill", error);
+      if (!data || data.length === 0) return notChanged("that bill");
+      revalidatePath(PATH);
+      return ok({ id });
+    }
+
+    const { data, error } = await ctx.supabase
+      .from("fin_bills")
+      .insert({ ...values, family_id: ctx.familyId })
+      .select("id")
+      .single();
+    if (error) return dbFailure("saveBill", "add that bill", error);
+    revalidatePath(PATH);
+    return ok({ id: data.id });
+  } catch (e) {
+    return unexpected("saveBill", e);
+  }
+}
+
+/** Stop tracking a bill, or bring it back. Used by Remove and its Undo. */
+export async function setBillActive(id: string, active: boolean): Promise<ActionResult<void>> {
+  try {
+    if (!UUID.test(id)) return err("invalid_input", "That bill couldn't be found.", "bad id");
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { data, error } = await ctx.supabase
+      .from("fin_bills")
+      .update({ is_active: active })
+      .eq("id", id)
+      .eq("family_id", ctx.familyId)
+      .select("id");
+    if (error) return dbFailure("setBillActive", active ? "restore that bill" : "remove that bill", error);
+    if (!data || data.length === 0) return notChanged("that bill");
+    revalidatePath(PATH);
+    return ok(undefined as void);
+  } catch (e) {
+    return unexpected("setBillActive", e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Groups and transactions
+// ---------------------------------------------------------------------------
+
+/**
+ * Put a transaction in a group (manual override). `null` sends it back to
+ * Needs review; that is what Undo does.
+ */
+export async function setTransactionGroup(
+  txnId: string,
+  groupKey: string | null
+): Promise<ActionResult<void>> {
+  try {
+    if (!UUID.test(txnId)) return err("invalid_input", "That transaction couldn't be found.", "bad id");
+    if (groupKey !== null && !GROUP_KEY.test(groupKey)) {
+      return err("invalid_input", "Pick a group from the list.", `group=${groupKey}`);
+    }
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { error } = await ctx.supabase.rpc("fn_fin_set_group", {
+      p_txn_id: txnId,
+      p_group_key: groupKey,
+    });
+    if (error) {
+      return dbFailure(
+        "setTransactionGroup",
+        groupKey === null ? "send that back to review" : "file that transaction",
+        error
+      );
+    }
+    revalidatePath(PATH);
+    return ok(undefined as void);
+  } catch (e) {
+    return unexpected("setTransactionGroup", e);
+  }
+}
+
+/** Set a group's monthly limit in dollars; blank clears it ("no limit set"). */
+export async function setGroupLimit(
+  groupKey: string,
+  limit: string | null
+): Promise<ActionResult<{ limitCents: number | null }>> {
+  try {
+    if (!GROUP_KEY.test(groupKey)) return err("invalid_input", "That group couldn't be found.", `group=${groupKey}`);
+    const parsed = parseDollarsToCents(limit);
+    if (!parsed.ok) return err("invalid_input", parsed.reason, "limit");
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { data, error } = await ctx.supabase
+      .from("fin_groups")
+      .update({ monthly_limit_cents: parsed.value })
+      .eq("family_id", ctx.familyId)
+      .eq("key", groupKey)
+      .select("key");
+    if (error) return dbFailure("setGroupLimit", "change that limit", error);
+    if (!data || data.length === 0) {
+      return err("not_found", "That group isn't set up for this household yet, so no limit was saved.", "0 rows");
+    }
+    revalidatePath(PATH);
+    return ok({ limitCents: parsed.value });
+  } catch (e) {
+    return unexpected("setGroupLimit", e);
+  }
+}

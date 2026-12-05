@@ -4443,3 +4443,315 @@ export const Constants = {
     },
   },
 } as const
+
+// ============================================================================
+// BEGIN finance module types (hand-written by the UI track, from
+// docs/finance/CONTRACT.md). Delete this whole block once the generated types
+// include the fin_* tables, views and functions, and point FinanceDatabase at
+// Database. Kept as an intersection so it never edits a generated line above.
+// ============================================================================
+
+type FinOwnerLabel = string // 'Fernando' | 'Yenny' by convention; text in the schema
+
+type FinTables = {
+  fin_enrollments: {
+    Row: {
+      id: string
+      family_id: string
+      linked_by_user_id: string | null
+      owner_label: FinOwnerLabel
+      provider: string
+      provider_enrollment_id: string
+      institution_name: string | null
+      vault_secret_id: string
+      status: "active" | "disconnected" | "error"
+      last_synced_at: string | null
+      last_error: string | null
+      created_at: string
+    }
+    Insert: never
+    Update: never
+    Relationships: []
+  }
+  fin_accounts: {
+    Row: {
+      id: string
+      family_id: string
+      enrollment_id: string | null
+      provider_account_id: string
+      name: string
+      institution_name: string | null
+      type: "depository" | "credit"
+      subtype: string | null
+      last_four: string | null
+      owner_label: FinOwnerLabel
+      status: string
+      balance_cents: number | null
+      balance_as_of: string | null
+      created_at: string
+    }
+    Insert: never
+    Update: never
+    Relationships: []
+  }
+  fin_groups: {
+    Row: {
+      family_id: string
+      key: string
+      label: string
+      is_household: boolean
+      is_excluded: boolean
+      monthly_limit_cents: number | null
+      sort: number
+    }
+    Insert: {
+      family_id: string
+      key: string
+      label: string
+      is_household?: boolean
+      is_excluded?: boolean
+      monthly_limit_cents?: number | null
+      sort?: number
+    }
+    Update: {
+      label?: string
+      monthly_limit_cents?: number | null
+      sort?: number
+    }
+    Relationships: []
+  }
+  fin_transactions: {
+    Row: {
+      id: string
+      family_id: string
+      account_id: string
+      provider_txn_id: string
+      posted_on: string
+      amount_cents: number
+      description: string
+      counterparty: string | null
+      provider_category: string | null
+      status: "posted" | "pending"
+      group_key: string | null
+      group_source: "rule" | "manual" | "default" | null
+      source: "teller" | "import" | "manual"
+      import_batch_id: string | null
+      created_at: string
+      updated_at: string
+    }
+    Insert: never
+    Update: never
+    Relationships: []
+  }
+  fin_debts: {
+    Row: {
+      id: string
+      family_id: string
+      name: string
+      kind: "credit_card" | "personal_loan" | "auto_loan" | "student_loan" | "family_loan" | "other"
+      owner_label: FinOwnerLabel
+      account_id: string | null
+      apr_bps: number | null
+      min_payment_cents: number | null
+      due_day: number | null
+      credit_limit_cents: number | null
+      is_active: boolean
+      created_at: string
+    }
+    Insert: {
+      id?: string
+      family_id: string
+      name: string
+      kind: FinTables["fin_debts"]["Row"]["kind"]
+      owner_label: FinOwnerLabel
+      account_id?: string | null
+      apr_bps?: number | null
+      min_payment_cents?: number | null
+      due_day?: number | null
+      credit_limit_cents?: number | null
+      is_active?: boolean
+    }
+    Update: Partial<FinTables["fin_debts"]["Insert"]>
+    Relationships: []
+  }
+  fin_debt_snapshots: {
+    Row: {
+      id: string
+      family_id: string
+      debt_id: string
+      as_of: string
+      balance_cents: number
+      source: "manual" | "teller" | "import"
+    }
+    Insert: {
+      id?: string
+      family_id: string
+      debt_id: string
+      as_of: string
+      balance_cents: number
+      source: "manual" | "teller" | "import"
+    }
+    Update: Partial<FinTables["fin_debt_snapshots"]["Insert"]>
+    Relationships: []
+  }
+  fin_bills: {
+    Row: {
+      id: string
+      family_id: string
+      name: string
+      owner_label: FinOwnerLabel
+      amount_cents: number | null
+      due_day: number
+      autopay: boolean
+      pay_from_account_id: string | null
+      debt_id: string | null
+      match_text: string | null
+      is_active: boolean
+    }
+    Insert: {
+      id?: string
+      family_id: string
+      name: string
+      owner_label: FinOwnerLabel
+      amount_cents?: number | null
+      due_day: number
+      autopay?: boolean
+      pay_from_account_id?: string | null
+      debt_id?: string | null
+      match_text?: string | null
+      is_active?: boolean
+    }
+    Update: Partial<FinTables["fin_bills"]["Insert"]>
+    Relationships: []
+  }
+  fin_import_batches: {
+    Row: {
+      id: string
+      family_id: string
+      imported_by_user_id: string | null
+      source: "rocket_money" | "bofa_statement" | "other"
+      file_name: string | null
+      row_count: number
+      created_at: string
+    }
+    Insert: never
+    Update: never
+    Relationships: []
+  }
+}
+
+// Views: every column nullable, the way the generator types view columns.
+type FinViews = {
+  v_fin_monthly_by_group: {
+    Row: {
+      family_id: string | null
+      month: string | null
+      group_key: string | null
+      label: string | null
+      is_household: boolean | null
+      spent_cents: number | null
+      limit_cents: number | null
+      sort: number | null
+    }
+    Relationships: []
+  }
+  v_fin_account_coverage: {
+    Row: {
+      family_id: string | null
+      account_id: string | null
+      name: string | null
+      owner_label: string | null
+      institution_name: string | null
+      last_txn_on: string | null
+      last_synced_at: string | null
+      is_stale: boolean | null
+    }
+    Relationships: []
+  }
+  v_fin_pass_through_unmatched: {
+    Row: {
+      family_id: string | null
+      txn_id: string | null
+      posted_on: string | null
+      amount_cents: number | null
+      description: string | null
+      direction: "inbound" | "outbound" | null
+    }
+    Relationships: []
+  }
+  v_fin_debt_summary: {
+    Row: {
+      family_id: string | null
+      as_of_month: string | null
+      total_balance_cents: number | null
+      prev_total_balance_cents: number | null
+      change_cents: number | null
+      interest_cents: number | null
+      late_fee_cents: number | null
+    }
+    Relationships: []
+  }
+  v_fin_payoff_order: {
+    Row: {
+      family_id: string | null
+      debt_id: string | null
+      name: string | null
+      apr_bps: number | null
+      balance_cents: number | null
+      min_payment_cents: number | null
+      rank: number | null
+    }
+    Relationships: []
+  }
+  v_fin_bills_due: {
+    Row: {
+      family_id: string | null
+      bill_id: string | null
+      name: string | null
+      owner_label: string | null
+      due_on: string | null
+      amount_cents: number | null
+      autopay: boolean | null
+      paid: boolean | null // null = no match_text, so it can't be told
+    }
+    Relationships: []
+  }
+}
+
+type FinFunctions = {
+  fn_fin_set_group: {
+    // p_group_key null = back to "needs review" (used by Undo).
+    Args: { p_txn_id: string; p_group_key: string | null }
+    Returns: undefined
+  }
+  fn_fin_apply_rules: { Args: { p_family_id: string }; Returns: number }
+  // Idempotent; seeds fin_groups and fin_rules for a family created after the migration.
+  fn_fin_seed_rules: { Args: { p_family_id: string }; Returns: number }
+  fn_fin_store_enrollment: {
+    Args: {
+      p_family_id: string
+      p_owner_label: string
+      p_provider_enrollment_id: string
+      p_institution_name: string
+      p_access_token: string
+    }
+    Returns: string
+  }
+}
+
+type PublicSchema = Database["public"]
+
+export type FinanceDatabase = Omit<Database, "public"> & {
+  public: Omit<PublicSchema, "Tables" | "Views" | "Functions"> & {
+    Tables: PublicSchema["Tables"] & FinTables
+    Views: PublicSchema["Views"] & FinViews
+    Functions: PublicSchema["Functions"] & FinFunctions
+  }
+}
+
+export type FinRow<T extends keyof FinTables> = FinTables[T]["Row"]
+export type FinViewRow<V extends keyof FinViews> = FinViews[V]["Row"]
+
+// ============================================================================
+// END finance module types
+// ============================================================================
