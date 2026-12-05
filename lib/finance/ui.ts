@@ -1,0 +1,417 @@
+/**
+ * Pure helpers for the Money page. No I/O, no React, so they are tested directly.
+ *
+ * Money is integer cents everywhere. These are the only places dollars become
+ * cents (parse) or cents become text (format), so a rounding bug has one home.
+ */
+
+export const OWNER_LABELS = ["Fernando", "Yenny"] as const;
+export type OwnerLabel = (typeof OWNER_LABELS)[number];
+
+export const DEBT_KINDS = [
+  { value: "credit_card", label: "Credit card" },
+  { value: "personal_loan", label: "Personal loan" },
+  { value: "auto_loan", label: "Auto loan" },
+  { value: "student_loan", label: "Student loan" },
+  { value: "family_loan", label: "Family loan" },
+  { value: "other", label: "Other" },
+] as const;
+export type DebtKind = (typeof DEBT_KINDS)[number]["value"];
+
+export function isOwnerLabel(v: unknown): v is OwnerLabel {
+  return typeof v === "string" && (OWNER_LABELS as readonly string[]).includes(v);
+}
+
+export function isDebtKind(v: unknown): v is DebtKind {
+  return typeof v === "string" && DEBT_KINDS.some((k) => k.value === v);
+}
+
+const usd = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const usdWhole = new Intl.NumberFormat("en-US", {
+  style: "currency",
+  currency: "USD",
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+/** 123456 -> "$1,234.56"; -500 -> "-$5.00". `whole` drops cents: "$1,235". */
+export function formatCents(cents: number, opts: { whole?: boolean } = {}): string {
+  const dollars = cents / 100;
+  const text = (opts.whole ? usdWhole : usd).format(Math.abs(dollars));
+  return cents < 0 ? `-${text}` : text;
+}
+
+/** Cents as a plain number for an input's defaultValue: 123456 -> "1234.56", null -> "". */
+export function centsToInput(cents: number | null | undefined): string {
+  if (cents === null || cents === undefined) return "";
+  const negative = cents < 0;
+  const abs = Math.abs(cents);
+  const text = `${Math.floor(abs / 100)}.${String(abs % 100).padStart(2, "0")}`;
+  return negative ? `-${text}` : text;
+}
+
+export type Parsed<T> = { ok: true; value: T } | { ok: false; reason: string };
+
+/**
+ * "1,234.56" / "$1234.5" / "1234" -> cents. Empty -> null (the field was left
+ * blank, which is a valid answer for optional amounts). Done on the string, not
+ * with parseFloat * 100, so "0.29" is 29 and not 28.999999.
+ */
+export function parseDollarsToCents(
+  input: string | null | undefined,
+  opts: { allowNegative?: boolean } = {}
+): Parsed<number | null> {
+  const raw = (input ?? "").trim().replace(/[$,\s]/g, "");
+  if (raw === "") return { ok: true, value: null };
+  const m = /^(-)?(\d*)(?:\.(\d{0,2}))?$/.exec(raw);
+  if (!m || (m[2] === "" && (m[3] ?? "") === "")) {
+    return { ok: false, reason: "Enter an amount in dollars, like 1234.56." };
+  }
+  if (m[1] && !opts.allowNegative) {
+    return { ok: false, reason: "The amount can't be negative." };
+  }
+  const whole = Number(m[2] || "0");
+  const frac = Number((m[3] ?? "").padEnd(2, "0") || "0");
+  const cents = whole * 100 + frac;
+  if (!Number.isSafeInteger(cents)) return { ok: false, reason: "That amount is too large." };
+  return { ok: true, value: m[1] ? -cents : cents };
+}
+
+/** "24.99" or "24.99%" -> 2499 bps. Empty -> null (unknown APR). */
+export function parseAprToBps(input: string | null | undefined): Parsed<number | null> {
+  const raw = (input ?? "").trim().replace(/%$/, "").trim();
+  if (raw === "") return { ok: true, value: null };
+  const m = /^(\d{1,3})(?:\.(\d{0,2}))?$/.exec(raw);
+  if (!m) return { ok: false, reason: "Enter the APR as a percentage, like 24.99." };
+  const bps = Number(m[1]) * 100 + Number((m[2] ?? "").padEnd(2, "0") || "0");
+  if (bps > 10000) return { ok: false, reason: "An APR above 100% is almost certainly a typo." };
+  return { ok: true, value: bps };
+}
+
+/** 2499 -> "24.99%"; null -> "APR unknown". */
+export function formatApr(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "APR unknown";
+  return `${(bps / 100).toFixed(2)}%`;
+}
+
+export function bpsToInput(bps: number | null | undefined): string {
+  if (bps === null || bps === undefined) return "";
+  return (bps / 100).toFixed(2);
+}
+
+/** Day of month 1–31, or null when blank. */
+export function parseDueDay(input: string | null | undefined, required = false): Parsed<number | null> {
+  const raw = (input ?? "").trim();
+  if (raw === "") {
+    return required ? { ok: false, reason: "Pick the day of the month it's due." } : { ok: true, value: null };
+  }
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < 1 || n > 31) {
+    return { ok: false, reason: "The due day must be a day of the month, 1 to 31." };
+  }
+  return { ok: true, value: n };
+}
+
+// ---------------------------------------------------------------------------
+// Debt direction
+// ---------------------------------------------------------------------------
+
+export type DebtDirection = "falling" | "rising" | "flat" | "unknown";
+
+/**
+ * Which way total debt moved since last month. Falling is the goal.
+ * `unknown` when there is no figure for last month to compare against: that is
+ * not the same as "flat", and the screen must not imply it is.
+ */
+export function debtDirection(
+  changeCents: number | null | undefined,
+  prevTotalCents: number | null | undefined
+): DebtDirection {
+  if (prevTotalCents === null || prevTotalCents === undefined) return "unknown";
+  if (changeCents === null || changeCents === undefined) return "unknown";
+  if (changeCents < 0) return "falling";
+  if (changeCents > 0) return "rising";
+  return "flat";
+}
+
+/** Sentence for the change line, e.g. "Down $1,200.00 since last month". */
+export function debtChangeSentence(direction: DebtDirection, changeCents: number | null | undefined): string {
+  switch (direction) {
+    case "falling":
+      return `Down ${formatCents(Math.abs(changeCents ?? 0))} since last month`;
+    case "rising":
+      return `Up ${formatCents(Math.abs(changeCents ?? 0))} since last month`;
+    case "flat":
+      return "No change since last month";
+    case "unknown":
+      return "No balance logged for last month yet, so there's nothing to compare against";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Bills vs cash
+// ---------------------------------------------------------------------------
+
+export type BillDue = {
+  amount_cents: number | null;
+  paid: boolean | null;
+};
+
+type CoverageCounts = { varyingCount: number; unknownPaidCount: number };
+
+export type CashCoverage =
+  | ({ status: "nothing_unpaid"; unpaidCents: 0 } & CoverageCounts)
+  | ({ status: "unknown_cash"; unpaidCents: number } & CoverageCounts)
+  | ({ status: "covered"; unpaidCents: number; cashCents: number; leftoverCents: number } & CoverageCounts)
+  | ({ status: "short"; unpaidCents: number; cashCents: number; shortByCents: number } & CoverageCounts);
+
+/**
+ * Does checking cash cover the unpaid bills due in the window?
+ *
+ * Autopay bills count: autopay still takes the money. Bills whose amount varies
+ * (null) cannot be summed, so they are counted separately and the screen says
+ * how many were left out rather than treating them as $0.
+ * `cashCents` null means no checking balance is known: that is "can't tell",
+ * never "covered". `paid` null (the bill has no match text, so nobody can tell)
+ * counts as unpaid: assuming a bill is paid is how a payment gets missed.
+ */
+export function cashCoversBills(cashCents: number | null, bills: BillDue[]): CashCoverage {
+  const unpaid = bills.filter((b) => b.paid !== true);
+  const varyingCount = unpaid.filter((b) => b.amount_cents === null).length;
+  const unknownPaidCount = unpaid.filter((b) => b.paid === null).length;
+  const unpaidCents = unpaid.reduce((sum, b) => sum + (b.amount_cents ?? 0), 0);
+  const counts = { varyingCount, unknownPaidCount };
+
+  if (unpaid.length === 0) return { status: "nothing_unpaid", unpaidCents: 0, varyingCount: 0, unknownPaidCount: 0 };
+  if (cashCents === null) return { status: "unknown_cash", unpaidCents, ...counts };
+  if (cashCents >= unpaidCents) {
+    return { status: "covered", unpaidCents, cashCents, leftoverCents: cashCents - unpaidCents, ...counts };
+  }
+  return { status: "short", unpaidCents, cashCents, shortByCents: unpaidCents - cashCents, ...counts };
+}
+
+export type AccountBalance = {
+  type: "depository" | "credit";
+  subtype: string | null;
+  status: string;
+  balance_cents: number | null;
+};
+
+/**
+ * Checking cash: open depository accounts whose subtype is checking (or not
+ * given). Savings is left out on purpose: bills come out of checking, and
+ * money that has to be moved first is not money that pays on the due date.
+ * Null when no checking account has a balance yet.
+ */
+export function checkingCash(accounts: AccountBalance[]): number | null {
+  const checking = accounts.filter(
+    (a) =>
+      a.type === "depository" &&
+      a.status === "open" &&
+      (a.subtype === null || a.subtype === "checking") &&
+      a.balance_cents !== null
+  );
+  if (checking.length === 0) return null;
+  return checking.reduce((sum, a) => sum + (a.balance_cents ?? 0), 0);
+}
+
+// ---------------------------------------------------------------------------
+// Groups
+// ---------------------------------------------------------------------------
+
+export type GroupLine = {
+  key: string;
+  label: string;
+  is_household: boolean;
+  is_excluded: boolean;
+  sort: number;
+  spent_cents: number;
+  limit_cents: number | null;
+};
+
+/** Groups kept off the household total and shown as their own lines. */
+export const SEPARATE_GROUP_KEYS = ["interest_fees", "bankforge"] as const;
+
+/**
+ * Split the month into household lines (summed into the household total) and
+ * the separate lines (Interest & fees, BankForge, and any other non-household
+ * group). Excluded groups (not spending, pension pass-through) are dropped.
+ */
+export function splitGroups(lines: GroupLine[]): {
+  household: GroupLine[];
+  separate: GroupLine[];
+  householdSpentCents: number;
+  householdLimitCents: number | null;
+} {
+  const visible = lines.filter((l) => !l.is_excluded).sort((a, b) => a.sort - b.sort || a.label.localeCompare(b.label));
+  const isSeparate = (l: GroupLine) =>
+    !l.is_household || (SEPARATE_GROUP_KEYS as readonly string[]).includes(l.key);
+  const household = visible.filter((l) => !isSeparate(l));
+  const separate = visible.filter(isSeparate);
+  const householdSpentCents = household.reduce((s, l) => s + l.spent_cents, 0);
+  const limited = household.filter((l) => l.limit_cents !== null);
+  const householdLimitCents = limited.length === 0 ? null : limited.reduce((s, l) => s + (l.limit_cents ?? 0), 0);
+  return { household, separate, householdSpentCents, householdLimitCents };
+}
+
+export type LimitStatus = "no_limit" | "under" | "near" | "over";
+
+/** "near" from 90% of the limit. A $0 limit with any spend is over. */
+export function limitStatus(spentCents: number, limitCents: number | null): LimitStatus {
+  if (limitCents === null) return "no_limit";
+  if (spentCents > limitCents) return "over";
+  if (limitCents > 0 && spentCents >= limitCents * 0.9) return "near";
+  return "under";
+}
+
+// ---------------------------------------------------------------------------
+// Dates
+// ---------------------------------------------------------------------------
+
+export const HOUSEHOLD_TZ = "America/New_York";
+
+/** YYYY-MM-DD for `now` in the household's time zone, not the server's. */
+export function localDate(now: Date, tz: string = HOUSEHOLD_TZ): string {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("year")}-${get("month")}-${get("day")}`;
+}
+
+/** First day of the month containing `now`, in the household's time zone. */
+export function monthStart(now: Date, tz: string = HOUSEHOLD_TZ): string {
+  return `${localDate(now, tz).slice(0, 7)}-01`;
+}
+
+/** Whole days from `today` (YYYY-MM-DD) to `date` (YYYY-MM-DD). */
+export function daysBetween(today: string, date: string): number {
+  const a = Date.UTC(+today.slice(0, 4), +today.slice(5, 7) - 1, +today.slice(8, 10));
+  const b = Date.UTC(+date.slice(0, 4), +date.slice(5, 7) - 1, +date.slice(8, 10));
+  return Math.round((b - a) / 86_400_000);
+}
+
+/** "today", "tomorrow", "in 5 days", "2 days ago". */
+export function relativeDay(today: string, date: string): string {
+  const d = daysBetween(today, date);
+  if (d === 0) return "today";
+  if (d === 1) return "tomorrow";
+  if (d === -1) return "yesterday";
+  return d > 0 ? `in ${d} days` : `${-d} days ago`;
+}
+
+/** "2026-12-05" -> "Dec 5". Parsed as a calendar date, never through UTC midnight. */
+export function shortDate(date: string): string {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** "2026-12-01" -> "December 2026". */
+export function monthLabel(date: string): string {
+  const [y, m] = date.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-US", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+/** "3rd", "21st", "12th". */
+export function ordinal(n: number): string {
+  const rem100 = n % 100;
+  if (rem100 >= 11 && rem100 <= 13) return `${n}th`;
+  switch (n % 10) {
+    case 1:
+      return `${n}st`;
+    case 2:
+      return `${n}nd`;
+    case 3:
+      return `${n}rd`;
+    default:
+      return `${n}th`;
+  }
+}
+
+/** "Synced 3 hours ago" style text for a timestamp; "never" for null. */
+export function syncedAgo(iso: string | null, now: Date): string {
+  if (!iso) return "never";
+  const ms = now.getTime() - new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return "never";
+  const min = Math.floor(ms / 60_000);
+  if (min < 1) return "just now";
+  if (min < 60) return `${min} min ago`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} hour${h === 1 ? "" : "s"} ago`;
+  const d = Math.floor(h / 24);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
+// ---------------------------------------------------------------------------
+// Route responses (the server track owns the shapes; read them tolerantly)
+// ---------------------------------------------------------------------------
+
+export type ImportCounts = { added: number; duplicates: number; needsReview: number };
+
+function num(v: unknown): number | null {
+  return typeof v === "number" && Number.isFinite(v) ? v : null;
+}
+
+/**
+ * Counts from POST /api/finance/import. The contract names them "added,
+ * duplicates skipped, needs review" without fixing the keys, so accept the
+ * obvious spellings. Null when none are present: the screen then says it got
+ * an answer it could not read, rather than showing zeros.
+ */
+export function readImportCounts(body: unknown): ImportCounts | null {
+  if (!body || typeof body !== "object") return null;
+  const o = body as Record<string, unknown>;
+  const src = (o.counts && typeof o.counts === "object" ? o.counts : o) as Record<string, unknown>;
+  const added = num(src.added) ?? num(src.inserted);
+  const duplicates = num(src.duplicates) ?? num(src.duplicatesSkipped) ?? num(src.duplicates_skipped) ?? num(src.skipped);
+  const needsReview = num(src.needsReview) ?? num(src.needs_review);
+  if (added === null && duplicates === null && needsReview === null) return null;
+  return { added: added ?? 0, duplicates: duplicates ?? 0, needsReview: needsReview ?? 0 };
+}
+
+/** The error sentence from a failed route response body, or a fallback naming the status. */
+export function readRouteError(body: unknown, status: number, fallback: string): string {
+  if (body && typeof body === "object") {
+    const o = body as Record<string, unknown>;
+    const e = o.error;
+    if (typeof e === "string" && e.trim()) return e;
+    if (e && typeof e === "object") {
+      const m = (e as Record<string, unknown>).userMessage ?? (e as Record<string, unknown>).message;
+      if (typeof m === "string" && m.trim()) return m;
+    }
+    if (typeof o.message === "string" && o.message.trim()) return o.message;
+  }
+  if (status === 401) return "You're signed out. Sign in again and retry.";
+  if (status === 404) return `${fallback} The server route isn't there yet (404).`;
+  return `${fallback} (HTTP ${status})`;
+}
+
+/**
+ * A PostgREST error that means "the finance tables are not in this database",
+ * as opposed to a failed read. The migration ships unapplied, so this is the
+ * expected state until it is applied, and it deserves its own sentence.
+ */
+export function isMissingRelation(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  if (error.code === "42P01" || error.code === "PGRST205" || error.code === "42883" || error.code === "PGRST202") {
+    return true;
+  }
+  return /does not exist|could not find the (table|function)/i.test(error.message ?? "");
+}

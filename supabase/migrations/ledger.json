@@ -40,6 +40,10 @@
     {
       "version": "20261022150000",
       "name": "settle"
+    },
+    {
+      "version": "20261205060000",
+      "name": "finance_teller"
     }
   ]
 }

@@ -1,0 +1,13 @@
+# Secret scanning for a public repository (see the `secret scan` CI job).
+# Default gitleaks rules, plus two known fake values used only by tests.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake values that exist only to exercise error paths in tests"
+paths = [
+  '''lib/finance/teller\.test\.ts''',
+]
+regexes = [
+  '''sk-ant-invalid-key-used-only-by-the-upstream-error-test''',
+]
