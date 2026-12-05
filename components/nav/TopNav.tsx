@@ -26,6 +26,7 @@ const MORE_NAV = [
   { href: "/trips", label: "Trips" },
   { href: "/hurricane", label: "Hurricane" },
   { href: "/kids", label: "Kids" },
+  { href: "/finance", label: "Money" },
   { href: "/expenses", label: "Expenses" },
   { href: "/documents", label: "Documents" },
   { href: "/digest", label: "Digest" },
