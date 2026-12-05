@@ -6,9 +6,18 @@ so in its report instead of improvising.
 
 ## Purpose
 
-Replace the manual statement export. Teller feeds every household checking and
-card account into Supabase daily; the app groups spending into the household's
-budget groups and runs the monthly checks:
+A household finance module, not just a bank feed. It has to answer, in one place
+that both Fernando and Yenny see: what came in and went out, are we within budget,
+what is due soon and can we cover it, and is total debt falling. Data arrives three
+ways: Teller (daily, automatic), CSV import (Rocket Money exports and bank
+statements, for history and for any account Teller cannot reach), and manual entry
+(debts with no feed, such as personal loans).
+
+The goal it serves is getting out of debt. Every screen should make the debt total
+and its direction obvious.
+
+Teller feeds every household checking and card account into Supabase daily; the
+app groups spending into the household's budget groups and runs the monthly checks:
 
 - account coverage: every active account has a transaction or a successful sync
   in the last 10 days, otherwise it is flagged (a silent dead feed is the failure
@@ -20,6 +29,10 @@ budget groups and runs the monthly checks:
 - interest and late fees per month, on their own line
 - BankForge spending paid from household accounts, on its own line, outside the
   household budget
+- bills due in the next 14 days vs projected checking cash (catches missed payments
+  before they happen)
+- debt: total balance this month vs last month (must fall), interest paid, late fees
+  (target $0), and payoff order by APR (highest first)
 
 ## Hard rules
 
@@ -121,6 +134,59 @@ fin_transactions
   unique (account_id, provider_txn_id)
 ```
 
+fin_debts                               -- every card and loan, including ones with no feed
+  id uuid pk
+  family_id uuid not null
+  name text not null                    -- 'Cap One-Venture', 'LendingClub', 'Hernan loan'
+  kind text not null check (kind in ('credit_card','personal_loan','auto_loan','student_loan','family_loan','other'))
+  owner_label text not null
+  account_id uuid -> fin_accounts(id) on delete set null   -- linked feed, if any
+  apr_bps int                           -- 2499 = 24.99%; null = unknown
+  min_payment_cents bigint
+  due_day int check (due_day between 1 and 31)
+  credit_limit_cents bigint
+  is_active boolean not null default true
+  created_at timestamptz not null default now()
+
+fin_debt_snapshots                      -- monthly snapshot; also written by sync for linked cards
+  id uuid pk
+  family_id uuid not null
+  debt_id uuid not null -> fin_debts(id) on delete cascade
+  as_of date not null
+  balance_cents bigint not null
+  source text not null check (source in ('manual','teller','import'))
+  unique (debt_id, as_of, source)
+
+fin_bills                               -- recurring obligations with a due date
+  id uuid pk
+  family_id uuid not null
+  name text not null
+  owner_label text not null
+  amount_cents bigint                   -- expected; null = varies
+  due_day int not null check (due_day between 1 and 31)
+  autopay boolean not null default false
+  pay_from_account_id uuid -> fin_accounts(id) on delete set null
+  debt_id uuid -> fin_debts(id) on delete set null
+  match_text text                       -- substring that identifies the payment in transactions
+  is_active boolean not null default true
+
+fin_import_batches                      -- one row per CSV import, for audit and undo
+  id uuid pk
+  family_id uuid not null
+  imported_by_user_id uuid
+  source text not null check (source in ('rocket_money','bofa_statement','other'))
+  file_name text
+  row_count int not null
+  created_at timestamptz not null default now()
+
+  fin_transactions gains: source text not null default 'teller' check (source in ('teller','import','manual')),
+  import_batch_id uuid -> fin_import_batches(id) on delete cascade.
+  Imported rows need an account: import creates or reuses an fin_accounts row with a
+  synthetic provider_account_id 'import:<institution>:<account name>' and a synthetic
+  enrollment-less parent (make fin_accounts.enrollment_id nullable for this).
+  Dedupe imports by (account_id, posted_on, amount_cents, description) within a batch and
+  against existing rows.
+
 Views (all `security_invoker = true`):
 
 - `v_fin_monthly_by_group(family_id, month date, group_key, label, is_household, spent_cents, limit_cents)`
@@ -130,6 +196,14 @@ Views (all `security_invoker = true`):
 - `v_fin_pass_through_unmatched(family_id, txn_id, posted_on, amount_cents, description, direction)`
   inbound BANCOLOMBIA wires with no outbound of equal absolute amount within 5 days after, and
   outbound transfers in group pass_through with no inbound match within 5 days before
+
+- `v_fin_debt_summary(family_id, as_of_month, total_balance_cents, prev_total_balance_cents, change_cents, interest_cents, late_fee_cents)`
+  latest snapshot per debt per month; interest/late fees from transactions in group interest_fees
+  (late fee = description matches LATE FEE or PAST DUE)
+- `v_fin_payoff_order(family_id, debt_id, name, apr_bps, balance_cents, min_payment_cents, rank)` highest APR first, unknown APR last
+- `v_fin_bills_due(family_id, bill_id, name, owner_label, due_on date, amount_cents, autopay, paid boolean)`
+  next occurrence of each active bill within 14 days; paid = a matching transaction (match_text)
+  in the current cycle
 
 RPCs:
 
@@ -164,6 +238,43 @@ RPCs:
 - Env: `NEXT_PUBLIC_TELLER_APP_ID`, `NEXT_PUBLIC_TELLER_ENV`, `TELLER_ENV`, `TELLER_CERT_B64`,
   `TELLER_KEY_B64`. Missing config must produce a clear "Teller not configured" state, not a crash.
 
+- `lib/finance/import.ts` + `POST /api/finance/import`: authenticated multipart CSV upload.
+  Parsers: Rocket Money export (columns: Date, Original Date, Account Type, Account Name,
+  Account Number, Institution Name, Name, Custom Name, Amount, Description, Category, Note,
+  Ignored From, Tax Deductible, Transaction Tags; Amount positive = money out) and BofA checking
+  statement (summary block, then `Date,Description,Amount,Running Bal.` from line 8; negative =
+  money out). Skip Rocket Money rows whose `Ignored From` is set. Creates an import batch,
+  upserts rows, runs fn_fin_apply_rules. Returns counts (added, duplicates skipped, needs review).
+
+## Seed rules (migration seeds them for every existing family via fn_fin_seed_rules)
+
+Derived from this household's actual 2026 data. Group keys from the list above.
+- not_spending: CREDIT CRD EPAY, CITI CARD ONLINE, DISCOVER CAP ONE, CAPITAL ONE DES:MOBILE PMT,
+  BANK OF AMERICA CREDIT CARD BILL PAYMENT, PAYMENT THANK YOU, AUTOPAY, PAYROLL, TRUIST PAY,
+  ZELLE PAYMENT TO YENNY, ZELLE TO ZEVALLOS FERNANDO, ZELLE FROM FERNANDO ZEVALLOS,
+  ZELLE PAYMENT FROM YENNY, FIDELITY, OVERDRAFT PROTECTION, WELLS FARGO REWARDS
+- pass_through: BANCOLOMBIA (inbound wires); outbound ZELLE TO MARINO HERNAN and ZELLE TO LEYTON YOLANDA
+  without 'LOAN REPAYMENT'. Rule priority: 'LOAN REPAYMENT' (debt) must run before the
+  pass_through Zelle rules.
+- debt: LOAN REPAYMENT, HAPPENBANK, LENDINGCLUB, SETOYOTA, DEPT EDUCATION, NELNET
+- interest_fees: INTEREST CHARGE, INTEREST CHARGED, LATE FEE, PAST DUE FEE, OVERDRAFT ITEM FEE
+- housing: BILT PAYMENT, ZELLE TO RENATO, FPL DIRECT, USAA INSURANCE, LEMONADE, ATT MONTHKY BILL, ATT MONTHLY BILL
+- kids: BRGHTWHL, ROOTS MONTESSORI, CORDBLOOD, DOULA, IBCLC
+- bankforge: SUPABASE, FLY.IO, FIRECRAWL, DATAFORSEO, OPENAI, ANTHROPIC, SCRAPEGRAPHAI, GITHUB,
+  INNGEST, GODADDY, OBSIDIAN, VERCEL, LINKEDIN
+- groceries: PUBLIX, WHOLEFDS, COSTCO WHSE, TRADER JOE, ALDI
+- transport: COSTCO GAS, CHEVRON, SHELL, EXXON, CAR WASH, PARKING, SUNPASS
+- dining: CHIPOTLE, STARBUCKS, SHAKE SHACK, TST*, SQ *, BURGER KING
+- subscriptions: HULU, NETFLIX, SPOTIFY, ROCKET MONEY, APPLE.COM/BILL
+- For Rocket Money imports only: when no rule matches, map the Rocket Money Category as a
+  fallback (Groceries->groceries, Dining & Drinks->dining, Shopping/Shopping - Y/Shopping - F/
+  Home & Garden/Gifts/Personal Care->shopping, Auto & Transport/Auto Insurance->transport,
+  Subscriptions/Software & Tech/Entertainment & Rec.->subscriptions, Medical/Health & Wellness->health,
+  Travel & Vacation->travel, Leo/Education/Family Care->kids, Bills & Utilities->housing,
+  Loan Payment/Student Loan - F/Loan Repayment Da->debt, Fees->interest_fees, Business->bankforge,
+  Move In/Taxes/Legal->one_off, Credit Card Payment/Internal Transfers/Income/Investment->not_spending)
+  with group_source 'default'. Uncategorized stays null (needs review).
+
 ## UI (`app/(app)/finance`)
 
 - Add `{ href: "/finance", label: "Money" }` to the Household group in `components/nav/MobileNav.tsx`
@@ -177,4 +288,11 @@ RPCs:
      plus separate lines for Interest & fees and BankForge.
   3. Needs review: transactions with null group_key, each with a group picker (fn_fin_set_group).
   4. Checks: unmatched pension transfers; stale accounts.
+  5. Debt (top of page, it is the goal): total debt now, change vs last month (green when
+     falling, red when rising), interest and late fees this month, payoff order by APR.
+     Add/edit debts (name, kind, owner, APR, minimum, due day, limit) and log a monthly
+     balance snapshot per debt.
+  6. Due soon: bills due in the next 14 days, paid/unpaid, autopay badge, and whether
+     projected checking cash covers the unpaid ones. Add/edit bills.
+  7. Import: upload a Rocket Money export or BofA statement CSV; show the counts returned.
 - Empty and not-configured states are explicit sentences, never blank panels.
