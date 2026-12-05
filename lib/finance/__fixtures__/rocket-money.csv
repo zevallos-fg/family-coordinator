@@ -1,0 +1,12 @@
+Date,Original Date,Account Type,Account Name,Account Number,Institution Name,Name,Custom Name,Amount,Description,Category,Note,Ignored From,Tax Deductible,Transaction Tags
+2026-11-22,2026-11-22,Credit Card,Cap One-Venture,4821,Capital One,Publix,,87.43,PUBLIX #1017 11/22 PURCHASE NORTH MIAMI FL,Groceries,,,,
+2026-11-23,2026-11-23,Credit Card,Cap One-Venture,4821,Capital One,Starbucks,,6.45,STARBUCKS STORE 1234 MIAMI FL,Dining & Drinks,,,,
+2026-11-23,2026-11-23,Credit Card,Cap One-Venture,4821,Capital One,Starbucks,,6.45,STARBUCKS STORE 1234 MIAMI FL,Dining & Drinks,second coffee,,,
+2026-11-24,2026-11-24,Checking,Adv Plus Banking,7702,Bank of America,Target,,"1,045.20",TARGET 00012345 NORTH MIAMI FL,Shopping,"crib, mattress",,,
+2026-11-25,2026-11-25,Checking,Adv Plus Banking,7702,Bank of America,Zelle,Rent,2500.00,"ZELLE TO RENATO, RENT NOV",Bills & Utilities,,,,
+2026-11-26,2026-11-26,Credit Card,Cap One-Venture,4821,Capital One,Uber,,23.10,UBER *TRIP HELP.UBER.COM,Uncategorized,,,,
+2026-11-27,2026-11-27,Checking,Adv Plus Banking,7702,Bank of America,Acme Corp,,-3412.55,ACME CORP DES:PAYROLL ID:000123,Income,,,,
+2026-11-28,2026-11-28,Credit Card,Cap One-Venture,4821,Capital One,Capital One,,-1200.00,CAPITAL ONE MOBILE PYMT,Credit Card Payment,,Budget,,
+2026-11-29,2026-11-29,Credit Card,Cap One-Venture,4821,Capital One,Interest,,41.87,INTEREST CHARGE ON PURCHASES,Fees,,,,
+2026-11-30,2026-11-30,Checking,Adv Plus Banking,7702,Bank of America,Duolingo,,12.99,DUOLINGO APPSTORE,Software & Tech,,,,
+not a date,,Checking,Adv Plus Banking,7702,Bank of America,Broken,,1.00,BROKEN ROW,Shopping,,,,

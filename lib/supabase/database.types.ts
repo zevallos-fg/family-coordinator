@@ -13,7 +13,7 @@ export type Database = {
     PostgrestVersion: "14.5"
   }
   public: {
-    Tables: {
+    Tables: FinanceTables & {
       age_checkpoints: {
         Row: {
           age: string
@@ -3602,7 +3602,7 @@ export type Database = {
         ]
       }
     }
-    Views: {
+    Views: FinanceViews & {
       grocery_backfill_review: {
         Row: {
           confidence: string | null
@@ -4075,7 +4075,7 @@ export type Database = {
         Relationships: []
       }
     }
-    Functions: {
+    Functions: FinanceFunctions & {
       fn_accept_invite: { Args: { p_token: string }; Returns: string }
       fn_age_engine_sync: { Args: never; Returns: number }
       fn_baby_log: {
@@ -4443,3 +4443,195 @@ export const Constants = {
     },
   },
 } as const
+
+// ─── BEGIN finance (hand-written; Track B, finance-server) ────────────────────
+// Hand-written from docs/finance/CONTRACT.md and the finance-schema branch's migration
+// (checked against it), because migration
+// 20261205060000_finance_teller ships unapplied, so `supabase gen types` cannot
+// see it yet. Hooked into Database above as `FinanceTables & {`, `FinanceViews & {`
+// and `FinanceFunctions & {`. When types are regenerated from a database that has
+// the migration, delete this whole block and those three `Finance* &` prefixes.
+
+type FinTable<R, Req extends keyof R> = {
+  Row: R
+  Insert: Pick<R, Req> & Partial<Omit<R, Req>>
+  Update: Partial<R>
+  Relationships: []
+}
+
+type FinEnrollmentRow = {
+  id: string
+  family_id: string
+  linked_by_user_id: string | null
+  owner_label: string
+  provider: string
+  provider_enrollment_id: string
+  institution_name: string | null
+  vault_secret_id: string
+  status: string
+  last_synced_at: string | null
+  last_error: string | null
+  created_at: string
+}
+type FinAccountRow = {
+  id: string
+  family_id: string
+  enrollment_id: string | null
+  provider_account_id: string
+  name: string
+  institution_name: string | null
+  type: string
+  subtype: string | null
+  last_four: string | null
+  owner_label: string
+  status: string
+  balance_cents: number | null
+  balance_as_of: string | null
+  created_at: string
+}
+type FinGroupRow = {
+  family_id: string
+  key: string
+  label: string
+  is_household: boolean
+  is_excluded: boolean
+  monthly_limit_cents: number | null
+  sort: number
+}
+type FinRuleRow = {
+  id: string
+  family_id: string
+  priority: number
+  match_text: string
+  owner_label: string | null
+  account_type: string | null
+  amount_cents: number | null
+  group_key: string
+  note: string | null
+  created_at: string
+}
+type FinTransactionRow = {
+  id: string
+  family_id: string
+  account_id: string
+  provider_txn_id: string
+  posted_on: string
+  amount_cents: number
+  description: string
+  counterparty: string | null
+  provider_category: string | null
+  status: string
+  group_key: string | null
+  group_source: string | null
+  source: string
+  import_batch_id: string | null
+  created_at: string
+  updated_at: string
+}
+type FinDebtRow = {
+  id: string
+  family_id: string
+  name: string
+  kind: string
+  owner_label: string
+  account_id: string | null
+  apr_bps: number | null
+  min_payment_cents: number | null
+  due_day: number | null
+  credit_limit_cents: number | null
+  is_active: boolean
+  created_at: string
+}
+type FinDebtSnapshotRow = {
+  id: string
+  family_id: string
+  debt_id: string
+  as_of: string
+  balance_cents: number
+  source: string
+}
+type FinBillRow = {
+  id: string
+  family_id: string
+  name: string
+  owner_label: string
+  amount_cents: number | null
+  due_day: number
+  autopay: boolean
+  pay_from_account_id: string | null
+  debt_id: string | null
+  match_text: string | null
+  is_active: boolean
+}
+type FinImportBatchRow = {
+  id: string
+  family_id: string
+  imported_by_user_id: string | null
+  source: string
+  file_name: string | null
+  row_count: number
+  created_at: string
+}
+
+type FinView<R> = { Row: { [K in keyof R]: R[K] | null }; Relationships: [] }
+
+export type FinanceTables = {
+  fin_enrollments: FinTable<FinEnrollmentRow, "family_id" | "owner_label" | "provider_enrollment_id" | "vault_secret_id">
+  fin_accounts: FinTable<FinAccountRow, "family_id" | "provider_account_id" | "name" | "type" | "owner_label">
+  fin_groups: FinTable<FinGroupRow, "family_id" | "key" | "label">
+  fin_rules: FinTable<FinRuleRow, "family_id" | "match_text" | "group_key">
+  fin_transactions: FinTable<FinTransactionRow, "family_id" | "account_id" | "provider_txn_id" | "posted_on" | "amount_cents" | "description" | "status">
+  fin_debts: FinTable<FinDebtRow, "family_id" | "name" | "kind" | "owner_label">
+  fin_debt_snapshots: FinTable<FinDebtSnapshotRow, "family_id" | "debt_id" | "as_of" | "balance_cents" | "source">
+  fin_bills: FinTable<FinBillRow, "family_id" | "name" | "owner_label" | "due_day">
+  fin_import_batches: FinTable<FinImportBatchRow, "family_id" | "source" | "row_count">
+}
+
+export type FinanceViews = {
+  v_fin_monthly_by_group: FinView<{
+    family_id: string; month: string; group_key: string; label: string
+    is_household: boolean; spent_cents: number; limit_cents: number
+  }>
+  v_fin_account_coverage: FinView<{
+    family_id: string; account_id: string; name: string; owner_label: string
+    institution_name: string; last_txn_on: string; last_synced_at: string; is_stale: boolean
+  }>
+  v_fin_pass_through_unmatched: FinView<{
+    family_id: string; txn_id: string; posted_on: string; amount_cents: number
+    description: string; direction: string
+  }>
+  v_fin_debt_summary: FinView<{
+    family_id: string; as_of_month: string; total_balance_cents: number
+    prev_total_balance_cents: number; change_cents: number; interest_cents: number
+    late_fee_cents: number
+  }>
+  v_fin_payoff_order: FinView<{
+    family_id: string; debt_id: string; name: string; apr_bps: number
+    balance_cents: number; min_payment_cents: number; rank: number
+  }>
+  v_fin_bills_due: FinView<{
+    family_id: string; bill_id: string; name: string; owner_label: string
+    due_on: string; amount_cents: number; autopay: boolean; paid: boolean
+  }>
+}
+
+export type FinanceFunctions = {
+  fn_fin_store_enrollment: {
+    Args: {
+      p_family_id: string
+      p_owner_label: string
+      p_provider_enrollment_id: string
+      p_institution_name: string
+      p_access_token: string
+    }
+    Returns: string
+  }
+  fn_fin_enrollment_token: { Args: { p_enrollment_id: string }; Returns: string }
+  fn_fin_apply_rules: { Args: { p_family_id: string }; Returns: number }
+  fn_fin_set_group: { Args: { p_txn_id: string; p_group_key: string }; Returns: undefined }
+  fn_fin_seed_groups: { Args: { p_family_id: string }; Returns: number }
+  fn_fin_seed_rules: { Args: { p_family_id: string }; Returns: number }
+  // Not in CONTRACT.md's RPC list; defined in the finance migration, granted to anon.
+  fn_fin_check_sync_secret: { Args: { p_secret: string }; Returns: boolean }
+}
+// ─── END finance ──────────────────────────────────────────────────────────────
