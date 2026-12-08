@@ -1,7 +1,7 @@
-import posthog from "posthog-js";
+import { loadPostHog } from "@/lib/posthog-lazy";
 
 export function track(event: string, properties?: Record<string, unknown>) {
   if (typeof window !== "undefined") {
-    posthog.capture(event, properties);
+    void loadPostHog().then((ph) => ph?.capture(event, properties));
   }
 }

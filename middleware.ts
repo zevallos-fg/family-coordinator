@@ -26,8 +26,10 @@ export async function middleware(request: NextRequest) {
     }
   );
 
-  // IMPORTANT: Refresh the session on every request
-  await supabase.auth.getUser();
+  // Refresh the session cookie when it is near expiry. getClaims() verifies
+  // the JWT locally against the project's ES256 key, so this no longer makes
+  // a round trip to the Auth server on every request (getUser() did).
+  await supabase.auth.getClaims();
 
   return response;
 }
