@@ -1,5 +1,6 @@
 "use server";
 
+import { captureIntent } from "@/lib/capture/intent";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { withSkillContext } from "@/lib/skill-action";
@@ -44,6 +45,7 @@ export async function saveCapture(formData: FormData) {
       text,
       voice_transcription: voiceTranscription,
       created_by_user_id: userId,
+      ...captureIntent(text),
     });
     if (fallbackError) {
       return { ok: false, error: "Couldn't save that. Try again?" };
@@ -70,6 +72,7 @@ export async function saveCapture(formData: FormData) {
       category_id: categoryId,
       voice_transcription: voiceTranscription,
       created_by_user_id: userId,
+      ...captureIntent(text),
     })
     .select("id")
     .single();

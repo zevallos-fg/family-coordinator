@@ -550,6 +550,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         kid: { type: "string", description: "Optional: the child it is about." },
         event_id: { type: "string", description: "Optional: the event (from list_events) this was researched for; it then shows on that event." },
+        source_id: { type: "string", description: "Optional: the shared link (from save_source) the question came from." },
         question: { type: "string" },
         answer: { type: "string", description: "A short plain-language summary of what the sources say." },
         citations: {
@@ -678,6 +679,146 @@ export const TOOL_DEFINITIONS = [
         },
       },
       required: ["person", "source", "from", "to", "blocks"],
+    },
+  },
+  {
+    name: "save_source",
+    description:
+      "Record a link someone in the family shared (Instagram reel, TikTok, YouTube, web page) with what was read from it: " +
+      "caption, transcript, how it was read, credits spent. Call it before saving what the link is about, and pass the " +
+      "returned source_id to save_recipe / save_idea / log_kid_moment / save_evidence. Returns credits_used_total (Firecrawl credits " +
+      "spent on intake so far). If the link was already shared, " +
+      "it returns the earlier record (repeat: true) and fills in only what was missing, so a transcript is never paid for twice. " +
+      "Never put anything about the children in a call to an outside service; this tool stores, it doesn't fetch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "The link as shared. Tracking parameters are removed before saving." },
+        title: { type: "string" },
+        author: { type: "string", description: "Creator or site, e.g. '@kem_glitch'." },
+        caption: { type: "string" },
+        transcript: { type: "string" },
+        extraction_path: { type: "string", enum: ["caption", "oriane", "whisper", "page", "told"] },
+        language: { type: "string", description: "e.g. 'es', 'en'." },
+        duration_s: { type: "integer" },
+        credits_spent: { type: "integer", description: "Firecrawl credits this read cost (65 for an Oriane hit, 0 on a miss)." },
+        weak_points: { type: "string", description: "What's wrong or unverified in it, in a line or two." },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "save_recipe",
+    description:
+      "Save a recipe to the family's recipes (it then shows on the Meals screen and in recall). Take it from the recipe " +
+      "itself — the page or the reel's own words — never invent amounts. If a recipe with the same title or link exists, " +
+      "it's returned instead of duplicated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        source_id: { type: "string", description: "From save_source." },
+        source_url: { type: "string" },
+        description: { type: "string" },
+        ingredients: { type: "array", items: { type: "string" }, description: "One line each, as written, e.g. '2 cups rice'." },
+        steps: { type: "array", items: { type: "string" } },
+        prep_time_min: { type: "integer" },
+        cook_time_min: { type: "integer" },
+        servings: { type: "integer" },
+        cuisine: { type: "string" },
+        tags: { type: "array", items: { type: "string" }, description: "e.g. 'toddler', 'quick', 'batch'." },
+        notes: { type: "string" },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "save_idea",
+    description:
+      "Keep something to try that isn't booked: a trip, an activity, a place, a gift, a purchase, a parenting approach, " +
+      "a home project. Call recall first; if it's already saved, say so instead. When it gets booked, use update_idea with the event id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"] },
+        title: { type: "string" },
+        summary: { type: "string", description: "What it is and why it's interesting, a few lines." },
+        kid: { type: "string", description: "Optional: the child it's for." },
+        source_id: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        details: { type: "object", description: "Anything structured: price, address, best season, age range, link." },
+      },
+      required: ["kind", "title"],
+    },
+  },
+  {
+    name: "update_idea",
+    description: "Change an idea's status: planned (with the event id from add_event), done, dropped, or back to saved.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        idea_id: { type: "string" },
+        status: { type: "string", enum: ["saved", "planned", "done", "dropped"] },
+        event_id: { type: "string", description: "When planned: the family event it became." },
+      },
+      required: ["idea_id", "status"],
+    },
+  },
+  {
+    name: "list_ideas",
+    description: "The family's saved ideas, newest first, optionally by kind or status (default: saved and planned).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"] },
+        status: { type: "string", enum: ["saved", "planned", "done", "dropped"] },
+      },
+    },
+  },
+  {
+    name: "log_kid_moment",
+    description:
+      "Record something a child did or a parent noticed: kind 'moment' (an everyday thing: first time on the slide, a new word), " +
+      "'milestone' (a developmental milestone), or 'insight' (what a parent noticed works or doesn't: 'calms down faster with " +
+      "the white noise on'). observed_at is when it happened, never now unless it just happened; ask if unclear. " +
+      "Record what was said — never a diagnosis or a judgment of the child's development.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: { type: "string" },
+        kind: { type: "string", enum: ["moment", "milestone", "insight"] },
+        note: { type: "string", description: "In the parent's words." },
+        area: {
+          type: "string",
+          enum: ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"],
+          description: "Optional; default general.",
+        },
+        observed_at: { type: "string", description: "ISO-8601 with offset." },
+        source_id: { type: "string" },
+      },
+      required: ["kid", "kind", "note", "observed_at"],
+    },
+  },
+  {
+    name: "inbox_pending",
+    description:
+      "Links and questions the family added in the app for Claude to handle (oldest first), with who asked. " +
+      "Handle each, then call answer_inbox so the answer shows in the app for the person who asked.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", description: "Default 10, max 25." } } },
+  },
+  {
+    name: "answer_inbox",
+    description:
+      "Write the answer to an inbox item from inbox_pending; it shows in the app for whoever asked. Plain language, a few lines: " +
+      "what you found, what you saved and where, anything that needs their yes. status 'failed' with a reason when it couldn't be done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        capture_id: { type: "string" },
+        answer: { type: "string" },
+        status: { type: "string", enum: ["answered", "failed"] },
+      },
+      required: ["capture_id", "answer"],
     },
   },
   {
@@ -1389,6 +1530,7 @@ export const HANDLERS: Record<string, Handler> = {
       family_id: familyId,
       kid_id: kid?.id ?? null,
       event_id: eventId,
+      source_id: str(args, "source_id", false) || null,
       question: str(args, "question"),
       answer: str(args, "answer"),
       citations: cites,
@@ -1523,6 +1665,170 @@ export const HANDLERS: Record<string, Handler> = {
       note: source === "work_photo" ? "Busy times only; no titles were stored." : undefined,
       link: "https://family-coordinator.vercel.app/calendar",
     };
+  },
+  async save_source(db, userId, familyId, args) {
+    const url = cleanUrl(str(args, "url"));
+    const fields = sourceFields(args);
+    const existing = await db.select<Record<string, unknown> & { id: string }>(
+      "shared_sources",
+      `select=id,title,caption,transcript,extraction_path,credits_spent&family_id=eq.${familyId}&url=eq.${encodeURIComponent(url)}`
+    );
+    if (existing.length) {
+      const prior = existing[0];
+      // Fill in only what's missing (e.g. the transcript arrived after the caption); never overwrite what was read before.
+      const patch: Record<string, unknown> = {};
+      for (const k of ["title", "author", "caption", "transcript", "language", "duration_s", "weak_points"] as const) {
+        if (fields[k] !== undefined && (prior[k] === null || prior[k] === undefined)) patch[k] = fields[k];
+      }
+      if (fields.transcript && !prior.transcript && fields.extraction_path) patch.extraction_path = fields.extraction_path;
+      if (fields.credits_spent) patch.credits_spent = Number(prior.credits_spent ?? 0) + Number(fields.credits_spent);
+      if (Object.keys(patch).length) {
+        patch.updated_at = new Date().toISOString();
+        await db.update("shared_sources", `id=eq.${prior.id}&family_id=eq.${familyId}`, patch);
+      }
+      return {
+        recorded: "source",
+        source_id: prior.id,
+        repeat: true,
+        filled_in: Object.keys(patch).filter((k) => k !== "updated_at"),
+        credits_used_total: await creditsUsed(db, familyId),
+      };
+    }
+    const row = await db.insert<{ id: string }>("shared_sources", {
+      family_id: familyId,
+      url,
+      platform: platformOf(url),
+      ...fields,
+      shared_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "source", source_id: row.id, repeat: false, credits_used_total: await creditsUsed(db, familyId) };
+  },
+  async save_recipe(db, userId, familyId, args) {
+    const title = str(args, "title");
+    const sourceUrl = str(args, "source_url", false) ? cleanUrl(str(args, "source_url")) : null;
+    const dupes = await db.select<{ id: string; title: string }>(
+      "recipes",
+      `select=id,title&family_id=eq.${familyId}&or=(title.ilike.${encodeURIComponent(title.replace(/[%,()*]/g, " "))}` +
+        (sourceUrl ? `,source_url.eq.${encodeURIComponent(sourceUrl)}` : "") +
+        `)&limit=1`
+    );
+    if (dupes.length) return { recorded: "recipe", id: dupes[0].id, repeat: true, title: dupes[0].title };
+    const lines = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]).map(String).map((x) => x.trim()).filter(Boolean) : []);
+    const ingredients = lines("ingredients");
+    const steps = lines("steps");
+    const instructions = [
+      ingredients.length ? "Ingredients:\n" + ingredients.map((x) => `- ${x}`).join("\n") : "",
+      steps.length ? "Steps:\n" + steps.map((x, i) => `${i + 1}. ${x}`).join("\n") : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const int = (k: string) => (args[k] === undefined || args[k] === null ? null : Math.max(0, Math.round(Number(args[k]))) || null);
+    const row = await db.insert<{ id: string }>("recipes", {
+      family_id: familyId,
+      title,
+      description: str(args, "description", false) || null,
+      instructions: instructions || null,
+      prep_time_min: int("prep_time_min"),
+      cook_time_min: int("cook_time_min"),
+      servings: int("servings"),
+      cuisine: str(args, "cuisine", false) || null,
+      tags: lines("tags"),
+      notes: str(args, "notes", false) || null,
+      source_url: sourceUrl,
+      source_id: str(args, "source_id", false) || null,
+      created_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "recipe", id: row.id, repeat: false, link: "https://family-coordinator.vercel.app/meal-plans" };
+  },
+  async save_idea(db, userId, familyId, args) {
+    const kidName = str(args, "kid", false);
+    const kid = kidName ? await resolveKid(db, familyId, kidName) : null;
+    const details = args.details && typeof args.details === "object" && !Array.isArray(args.details) ? args.details : {};
+    const row = await db.insert<{ id: string }>("ideas", {
+      family_id: familyId,
+      kind: oneOf(args, "kind", IDEA_KINDS),
+      title: str(args, "title").slice(0, 200),
+      summary: str(args, "summary", false) || null,
+      details,
+      kid_id: kid?.id ?? null,
+      source_id: str(args, "source_id", false) || null,
+      tags: Array.isArray(args.tags) ? (args.tags as unknown[]).map(String).filter(Boolean).slice(0, 20) : [],
+      created_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "idea", id: row.id, link: "https://family-coordinator.vercel.app/ideas" };
+  },
+  async update_idea(db, _userId, familyId, args) {
+    const id = str(args, "idea_id");
+    const status = oneOf(args, "status", ["saved", "planned", "done", "dropped"]);
+    const eventId = str(args, "event_id", false) || null;
+    if (eventId) {
+      const ev = await db.select("family_events", `select=id&id=eq.${encodeURIComponent(eventId)}&family_id=eq.${familyId}`);
+      if (ev.length !== 1) throw new ToolError(`no event ${eventId} in this family`);
+    }
+    const rows = await db.update<{ id: string; title: string }>(
+      "ideas",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&select=id,title`,
+      { status, ...(eventId ? { planned_event_id: eventId } : {}), updated_at: new Date().toISOString() }
+    );
+    if (rows.length !== 1) throw new ToolError(`no idea ${id} in this family; call list_ideas for ids`);
+    return { recorded: "idea_status", id, title: rows[0].title, status };
+  },
+  async list_ideas(db, _userId, familyId, args) {
+    const kind = str(args, "kind", false);
+    const status = str(args, "status", false);
+    if (kind && !IDEA_KINDS.includes(kind)) throw new ToolError(`kind must be one of ${IDEA_KINDS.join(", ")}`);
+    return db.select(
+      "ideas",
+      `select=id,kind,title,summary,tags,status,details,created_at,kids(name),shared_sources(url,author)` +
+        `&family_id=eq.${familyId}` +
+        (kind ? `&kind=eq.${kind}` : "") +
+        (status ? `&status=eq.${encodeURIComponent(status)}` : `&status=in.(saved,planned)`) +
+        `&order=created_at.desc&limit=50`
+    );
+  },
+  async log_kid_moment(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const kind = oneOf(args, "kind", ["moment", "milestone", "insight"]);
+    const area = str(args, "area", false) || "general";
+    if (!MOMENT_AREAS.includes(area)) throw new ToolError(`area must be one of ${MOMENT_AREAS.join(", ")}`);
+    const observedAt = requiredTimestamp(args, "observed_at");
+    if (Date.parse(observedAt) > Date.now() + 5 * 60_000) throw new ToolError("observed_at is in the future");
+    const row = await db.insert<{ id: string }>("kid_milestones", {
+      family_id: familyId,
+      kid_id: kid.id,
+      kind,
+      milestone_type: area,
+      notes: str(args, "note"),
+      logged_at: observedAt,
+      source_id: str(args, "source_id", false) || null,
+      recorded_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "kid_moment", id: row.id, kid: kid.name };
+  },
+  async inbox_pending(db, _userId, familyId, args) {
+    const limit = Math.min(25, Math.max(1, Number(args.limit ?? 10) || 10));
+    return db.select(
+      "captures",
+      `select=id,kind,text,source_url,created_at,users:created_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&kind=in.(link,question)&status=eq.new&completed_at=is.null` +
+        `&order=created_at.asc&limit=${limit}`
+    );
+  },
+  async answer_inbox(db, _userId, familyId, args) {
+    const id = str(args, "capture_id");
+    const answer = str(args, "answer").slice(0, 8000);
+    const status = args.status === undefined ? "answered" : oneOf(args, "status", ["answered", "failed"]);
+    const rows = await db.update<{ id: string }>(
+      "captures",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&kind=in.(link,question)&select=id`,
+      { status, answer, answered_at: new Date().toISOString(), answered_by: WRITTEN_BY }
+    );
+    if (rows.length !== 1) throw new ToolError(`no inbox item ${id}; call inbox_pending for ids`);
+    return { recorded: "inbox_answer", id, status };
   },
   async care_status(db, _userId, familyId, args) {
     const person = await resolvePerson(db, str(args, "person"));
@@ -1842,6 +2148,65 @@ export function familyScheduleView(input: {
     google_synced: lastSynced("google"),
     note: "work: held = already on their work calendar · clash = a work meeting overlaps · open = not on it yet · unknown = that day of their work calendar hasn't been read",
   };
+}
+
+const IDEA_KINDS = ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"];
+const MOMENT_AREAS = ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"];
+const TRACKING = /^(utm_|igsh|igshid|hvrq|fbclid|gclid|si$|feature$|ref$|ref_src$)/i;
+
+/** A shared link without its tracking parameters, so the same reel shared twice is one source. */
+export function cleanUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    throw new ToolError(`"${raw}" isn't a link`);
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new ToolError("only http(s) links can be saved");
+  for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k);
+  u.hash = "";
+  if (/(^|\.)instagram\.com$/.test(u.hostname)) {
+    u.hostname = "www.instagram.com";
+    u.search = "";
+    if (!u.pathname.endsWith("/")) u.pathname += "/";
+  }
+  return u.toString();
+}
+
+export function platformOf(url: string): string {
+  const h = new URL(url).hostname;
+  if (/instagram\.com$/.test(h)) return "instagram";
+  if (/tiktok\.com$/.test(h)) return "tiktok";
+  if (/(youtube\.com|youtu\.be)$/.test(h)) return "youtube";
+  return "web";
+}
+
+/** Firecrawl credits the family's intake has spent so far (the household budget is set in the skill). */
+async function creditsUsed(db: UserClient, familyId: string): Promise<number> {
+  const rows = await db.select<{ credits_spent: number }>("shared_sources", `select=credits_spent&family_id=eq.${familyId}&credits_spent=gt.0`);
+  return rows.reduce((a, r) => a + (Number(r.credits_spent) || 0), 0);
+}
+
+function sourceFields(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const text = (k: string, max: number) => {
+    const v = args[k];
+    if (typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, max);
+  };
+  text("title", 300);
+  text("author", 200);
+  text("caption", 10000);
+  text("transcript", 100000);
+  text("language", 10);
+  text("weak_points", 4000);
+  if (args.extraction_path !== undefined) out.extraction_path = oneOf(args, "extraction_path", ["caption", "oriane", "whisper", "page", "told"]);
+  if (args.duration_s !== undefined) out.duration_s = Math.round(Number(args.duration_s)) || null;
+  if (args.credits_spent !== undefined) {
+    const c = Math.round(Number(args.credits_spent));
+    if (!Number.isFinite(c) || c < 0) throw new ToolError("credits_spent must be 0 or more");
+    out.credits_spent = c;
+  }
+  return out;
 }
 
 export function normalizeItem(s: string): string {

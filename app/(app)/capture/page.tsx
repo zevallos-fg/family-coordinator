@@ -3,13 +3,14 @@ import { CaptureList } from "@/components/capture/CaptureList";
 import Link from "next/link";
 import { requireFamily } from "@/lib/auth/current-family";
 
-export default async function CapturePage() {
+export default async function CapturePage({ searchParams }: { searchParams: Promise<{ shared?: string }> }) {
+  const { shared } = await searchParams;
   const supabase = await createClient();
   const { familyId } = await requireFamily();
 
   const { data: captures } = await supabase
     .from("captures")
-    .select("id, text, created_at, voice_transcription, categories(name, icon)")
+    .select("id, text, created_at, voice_transcription, kind, status, answer, answered_at, categories(name, icon)")
     .eq("family_id", familyId)
     .is("completed_at", null)
     .order("created_at", { ascending: false })
@@ -22,6 +23,14 @@ export default async function CapturePage() {
 
   return (
     <div className="space-y-5">
+      {shared === "1" && (
+        <p className="rounded-lg bg-violet-50 px-3 py-2 text-sm text-violet-600" data-testid="shared-ok">
+          Got it. Links and questions go to Claude; the answer shows here.
+        </p>
+      )}
+      {shared === "failed" && (
+        <p className="rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">That didn&apos;t save. Paste it here instead.</p>
+      )}
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-stone-800">Capture</h1>

@@ -54,6 +54,7 @@ export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ hr
       { href: "/calendar", label: "Family calendar" },
       { href: "/plan", label: "Events & prep" },
       { href: "/schedule", label: "Schedule" },
+      { href: "/ideas", label: "Ideas" },
       { href: "/trips", label: "Trips" },
       { href: "/documents", label: "Documents" },
     ],
