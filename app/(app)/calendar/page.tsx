@@ -4,6 +4,7 @@ import { requireFamily } from "@/lib/auth/current-family";
 import { formatWeekParam, startOfWeek } from "@/lib/week";
 import { addDate, zonedInstant } from "@/lib/calendar/schedule";
 import { CalendarWeek } from "@/components/calendar/CalendarWeek";
+import { SYNC_REQUEST_TEXT } from "@/lib/calendar/sync-request";
 
 export const dynamic = "force-dynamic";
 // Server Actions take their time limit from the page. Reading a work-calendar
@@ -30,7 +31,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
   const from = new Date(zonedInstant(week, "00:00", tz)).toISOString();
   const to = new Date(zonedInstant(addDate(week, 7), "00:00", tz)).toISOString();
 
-  const [members, kids, events, blocks, imports] = await Promise.all([
+  const [members, kids, events, blocks, imports, syncReq] = await Promise.all([
     supabase.from("family_members").select("user_id, users(id, full_name)").eq("family_id", familyId),
     supabase.from("kids").select("id, name").eq("family_id", familyId).order("name"),
     supabase
@@ -54,6 +55,15 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       .eq("family_id", familyId)
       .order("imported_at", { ascending: false })
       .limit(200),
+    supabase
+      .from("captures")
+      .select("created_at")
+      .eq("family_id", familyId)
+      .eq("text", SYNC_REQUEST_TEXT)
+      .in("status", ["new", "working"])
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
   const failed = !!(events.error || blocks.error || imports.error || members.error);
 
@@ -72,6 +82,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       blocks={blocks.data ?? []}
       imports={imports.data ?? []}
       failed={failed}
+      syncRequestedAt={syncReq.data?.created_at ?? null}
     />
   );
 }

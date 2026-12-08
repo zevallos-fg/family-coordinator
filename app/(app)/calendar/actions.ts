@@ -6,6 +6,7 @@ import { requireFamily } from "@/lib/auth/current-family";
 import { withSkillContext } from "@/lib/skill-action";
 import * as reader from "@/skills/work-calendar-reader";
 import { ScheduleError, addDate, blocksFromRead, zonedInstant } from "@/lib/calendar/schedule";
+import { SYNC_REQUEST_TEXT } from "@/lib/calendar/sync-request";
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const TYPES = ["image/jpeg", "image/png", "image/webp"] as const;
@@ -86,4 +87,34 @@ export async function saveWorkBlocks(input: { personId: string; from: string; to
   revalidatePath("/calendar");
   revalidatePath("/home");
   return { ok: true as const, saved: data ?? 0 };
+}
+
+/**
+ * "Sync now": the app can't read Google Calendar itself, so it queues a request
+ * in the Capture inbox. Claude's scheduled run picks it up (it runs every two
+ * hours, 7 am–11 pm), syncs both calendars and answers in Capture. One open
+ * request at a time: a second tap returns the one already waiting.
+ */
+export async function requestCalendarSync(): Promise<{ ok: true; requestedAt: string } | { ok: false; error: string }> {
+  const supabase = await createClient();
+  const { userId, familyId } = await requireFamily();
+  const open = await supabase
+    .from("captures")
+    .select("created_at")
+    .eq("family_id", familyId)
+    .eq("text", SYNC_REQUEST_TEXT)
+    .in("status", ["new", "working"])
+    .order("created_at", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+  if (open.error) return { ok: false, error: "That didn't go through. Try again." };
+  if (open.data) return { ok: true, requestedAt: open.data.created_at };
+  const { data, error } = await supabase
+    .from("captures")
+    .insert({ family_id: familyId, text: SYNC_REQUEST_TEXT, kind: "question", created_by_user_id: userId })
+    .select("created_at")
+    .single();
+  if (error || !data) return { ok: false, error: "That didn't go through. Try again." };
+  revalidatePath("/calendar");
+  return { ok: true, requestedAt: data.created_at };
 }

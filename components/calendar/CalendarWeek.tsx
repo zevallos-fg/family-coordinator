@@ -3,9 +3,9 @@
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { CalendarCheck, CalendarPlus, ChevronLeft, ChevronRight, ImageUp, TriangleAlert } from "lucide-react";
+import { CalendarCheck, CalendarPlus, ChevronLeft, ChevronRight, ImageUp, RefreshCw, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
-import { readWorkPhoto, saveWorkBlocks, type ReadBlock } from "@/app/(app)/calendar/actions";
+import { readWorkPhoto, requestCalendarSync, saveWorkBlocks, type ReadBlock } from "@/app/(app)/calendar/actions";
 import { shrinkImage } from "@/lib/image/shrink";
 import { addDate, dayItems, eventEnd, workStatus, zonedDate, zonedInstant, type Block, type FamilyEvent, type Import } from "@/lib/calendar/schedule";
 
@@ -43,6 +43,7 @@ export function CalendarWeek({
   blocks,
   imports,
   failed,
+  syncRequestedAt,
 }: {
   week: string;
   timeZone: string;
@@ -52,6 +53,7 @@ export function CalendarWeek({
   blocks: Block[];
   imports: Array<Import & { imported_at?: string }>;
   failed: boolean;
+  syncRequestedAt: string | null;
 }) {
   const [nowMs] = useState(() => Date.now());
   const today = zonedDate(nowMs, timeZone);
@@ -181,10 +183,7 @@ export function CalendarWeek({
 
       <WorkPhotoImport adults={adults} week={week} timeZone={timeZone} />
 
-      <p className="text-[11px] text-stone-500">
-        Google calendars come in through Claude: from the Claude app, ask “sync our calendars”.
-        {lastGoogle ? ` Last synced ${new Date(lastGoogle).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone })}.` : " Not synced yet."}
-      </p>
+      <GoogleSync lastGoogle={lastGoogle ?? null} requestedAt={syncRequestedAt} timeZone={timeZone} />
     </div>
   );
 }
@@ -372,6 +371,54 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
           </div>
         </div>
       )}
+    </section>
+  );
+}
+
+/**
+ * Google calendars arrive through Claude's scheduled run (every two hours, 7 am–11 pm).
+ * "Sync now" queues a request that the next run handles first; the answer lands in Capture.
+ */
+function GoogleSync({ lastGoogle, requestedAt, timeZone }: { lastGoogle: string | null; requestedAt: string | null; timeZone: string }) {
+  const [pending, setPending] = useState(requestedAt);
+  const [busy, setBusy] = useState(false);
+  const at = (iso: string) => new Date(iso).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone });
+
+  async function onSync() {
+    setBusy(true);
+    const r = await requestCalendarSync().catch(() => ({ ok: false as const, error: "That didn't go through. Try again." }));
+    setBusy(false);
+    if (!r.ok) {
+      toast.error(r.error);
+      return;
+    }
+    setPending(r.requestedAt);
+    toast.success("Sync requested. Claude's next run picks it up.");
+  }
+
+  return (
+    <section className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3.5" data-testid="google-sync">
+      <div className="flex items-center justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-sm text-stone-800">Google calendars</p>
+          <p className="text-[11px] text-stone-500">{lastGoogle ? `Last synced ${at(lastGoogle)}` : "Not synced yet"}</p>
+        </div>
+        <button
+          type="button"
+          onClick={() => void onSync()}
+          disabled={busy || !!pending}
+          className="flex shrink-0 items-center gap-1.5 rounded-lg bg-sky-600 px-4 py-2.5 text-sm text-white disabled:opacity-60"
+          data-testid="google-sync-now"
+        >
+          <RefreshCw className={`h-4 w-4 ${busy ? "animate-spin" : ""}`} aria-hidden />
+          {pending ? "Requested" : busy ? "Asking…" : "Sync now"}
+        </button>
+      </div>
+      <p className="text-[11px] text-stone-500">
+        {pending
+          ? `Requested ${at(pending)}. Claude syncs it on its next run (every 2 hours, 7 am–11 pm) and answers in Capture.`
+          : "Claude also syncs on its own every 2 hours, 7 am–11 pm."}
+      </p>
     </section>
   );
 }
