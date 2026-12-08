@@ -5,9 +5,13 @@ import { requireFamily } from "@/lib/auth/current-family";
 import { KidsCard } from "@/components/home/KidsCard";
 import { CareCard } from "@/components/home/CareCard";
 import { HomeHeader } from "@/components/home/HomeHeader";
+import { WhatsNew } from "@/components/home/WhatsNew";
 import { CaptureBar } from "@/components/home/CaptureBar";
 import { ScheduleCard } from "@/components/home/ScheduleCard";
 import type { Block, FamilyEvent, Import } from "@/lib/calendar/schedule";
+
+/** The Google account whose Calendar connector syncs the family calendar. */
+const CALENDAR_SYNC_ACCOUNT = "zevallos.fg@gmail.com";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +34,11 @@ type DueRow = { source_id: string; source_table: string; item: string; due_on: s
 export default async function HomePage() {
   const supabase = await createClient();
   const { familyId } = await requireFamily();
+  // Google calendars reach the app through Fernando's connector, so anyone
+  // else shares theirs with that account once. Read locally from the session.
+  const { data: claims } = await supabase.auth.getClaims();
+  const myEmail = (claims?.claims?.email as string | undefined)?.toLowerCase() ?? null;
+  const shareWith = myEmail && myEmail !== CALENDAR_SYNC_ACCOUNT ? CALENDAR_SYNC_ACCOUNT : null;
 
   const { data: fam } = await supabase.from("families").select("timezone").eq("id", familyId).maybeSingle();
   // supabase-error-ignored: a missing timezone falls back to the family's usual one.
@@ -125,6 +134,8 @@ export default async function HomePage() {
       )}
 
       <div className="space-y-2.5">
+        <WhatsNew shareWith={shareWith} />
+
         <KidsCard familyId={familyId} />
 
         <ScheduleCard
