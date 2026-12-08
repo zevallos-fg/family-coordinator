@@ -16,6 +16,12 @@ const PRIMARY = [
   { href: "/plan", label: "Plan", icon: "M7 3v4M17 3v4M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" },
 ];
 
+/** The two places people reach for most from More, as big buttons at the top. */
+const QUICK = [
+  { href: "/capture", label: "Capture inbox" },
+  { href: "/meal-plans/recipes", label: "Recipes" },
+];
+
 export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ href: string; label: string }> }> = [
   {
     title: "Kids & care",
@@ -32,7 +38,7 @@ export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ hr
     tone: "text-amber-600",
     items: [
       { href: "/now", label: "To-dos" },
-      { href: "/capture", label: "Notes inbox" },
+      { href: "/capture", label: "Capture inbox" },
       { href: "/organized", label: "Organized" },
       { href: "/digest", label: "Digest" },
     ],
@@ -42,6 +48,7 @@ export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ hr
     tone: "text-amber-600",
     items: [
       { href: "/grocery", label: "Shopping list" },
+      { href: "/meal-plans/recipes", label: "Recipes" },
       { href: "/meal-plans", label: "Meals" },
       { href: "/barcode", label: "Scan barcode" },
       { href: "/receipts", label: "Receipts" },
@@ -98,6 +105,18 @@ export function MobileNav() {
             onClick={(e) => e.stopPropagation()}
             data-testid="more-menu"
           >
+            <div className="mb-3 grid grid-cols-2 gap-2" data-testid="more-quick">
+              {QUICK.map((q) => (
+                <Link
+                  key={q.href}
+                  href={q.href}
+                  onClick={() => setMoreOpen(false)}
+                  className="rounded-xl border border-amber-600/40 bg-amber-600/5 px-3 py-3 text-center text-sm font-medium text-amber-700 active:bg-amber-600/10"
+                >
+                  {q.label}
+                </Link>
+              ))}
+            </div>
             <div className="space-y-3">
               {MORE_GROUPS.map((g) => (
                 <div key={g.title}>
@@ -145,11 +164,13 @@ export function MobileNav() {
           aria-label="Capture"
           data-testid="nav-capture"
         >
-          <span className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-amber-700 text-white">
+          <span className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-700 text-white">
             <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 15a3 3 0 003-3V6a3 3 0 10-6 0v6a3 3 0 003 3zM19 11a7 7 0 01-14 0M12 18v3" />
             </svg>
           </span>
+          {/* Labelled: an unlabelled round button read as decoration, not as "Capture". */}
+          <span className="text-[11px] text-amber-700">Capture</span>
         </button>
 
         {PRIMARY.slice(2).map((p) => (
