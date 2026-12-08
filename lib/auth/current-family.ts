@@ -1,5 +1,6 @@
 import "server-only";
 
+import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 
@@ -29,6 +30,8 @@ import { createClient } from "@/lib/supabase/server";
 export interface FamilyContext {
   userId: string;
   familyId: string;
+  /** The family's IANA zone, read in the same query (no extra round trip). */
+  timezone: string;
 }
 
 export type FamilyLookup =
@@ -42,16 +45,27 @@ export type FamilyLookup =
  * return a value rather than navigate — Server Actions, route handlers — use
  * this and decide for themselves.
  */
-export async function lookupFamily(): Promise<FamilyLookup> {
+/**
+ * Who is asking, verified without a network call.
+ *
+ * getClaims() checks the session JWT's signature against the project's
+ * published ES256 key (fetched once and cached), where getUser() makes a round
+ * trip to the Auth server on every call. Every query that follows is still
+ * authorised by Postgres RLS against the same JWT, so nothing here widens
+ * access. React's cache() shares the answer between the layout and the page
+ * of one request, which used to look it up twice.
+ */
+export const lookupFamily = cache(async (): Promise<FamilyLookup> => {
   const supabase = await createClient();
 
-  const { data: auth, error: authError } = await supabase.auth.getUser();
-  if (authError || !auth?.user) return { ok: false, reason: "unauthenticated" };
+  const { data: claims, error: authError } = await supabase.auth.getClaims();
+  const userId = claims?.claims?.sub;
+  if (authError || !userId) return { ok: false, reason: "unauthenticated" };
 
   const { data: membership, error } = await supabase
     .from("family_members")
-    .select("family_id")
-    .eq("user_id", auth.user.id)
+    .select("family_id, families(timezone)")
+    .eq("user_id", userId)
     .order("joined_at", { ascending: true })
     .limit(1)
     .maybeSingle();
@@ -61,8 +75,9 @@ export async function lookupFamily(): Promise<FamilyLookup> {
   }
   if (!membership) return { ok: false, reason: "no-family" };
 
-  return { ok: true, userId: auth.user.id, familyId: membership.family_id };
-}
+  const timezone = (membership.families as { timezone: string | null } | null)?.timezone ?? "America/New_York";
+  return { ok: true, userId, familyId: membership.family_id, timezone };
+});
 
 /**
  * For Server Components.
@@ -77,7 +92,7 @@ export async function lookupFamily(): Promise<FamilyLookup> {
 export async function requireFamily(): Promise<FamilyContext> {
   const result = await lookupFamily();
 
-  if (result.ok) return { userId: result.userId, familyId: result.familyId };
+  if (result.ok) return { userId: result.userId, familyId: result.familyId, timezone: result.timezone };
 
   // redirect() throws NEXT_REDIRECT, so these must not sit inside a try.
   if (result.reason === "unauthenticated") redirect("/login");
@@ -97,7 +112,7 @@ export async function familyForAction(): Promise<
   const result = await lookupFamily();
 
   if (result.ok) {
-    return { ok: true, context: { userId: result.userId, familyId: result.familyId } };
+    return { ok: true, context: { userId: result.userId, familyId: result.familyId, timezone: result.timezone } };
   }
   if (result.reason === "unauthenticated") {
     return { ok: false, error: "Not signed in." };

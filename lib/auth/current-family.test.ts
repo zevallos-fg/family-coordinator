@@ -13,7 +13,7 @@ const { mockFrom, mockGetUser, mockRedirect } = vi.hoisted(() => ({
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn().mockResolvedValue({
     from: mockFrom,
-    auth: { getUser: mockGetUser },
+    auth: { getClaims: mockGetUser },
   }),
 }));
 
@@ -36,7 +36,7 @@ function membershipReturns(result: { data: unknown; error: unknown }) {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  mockGetUser.mockResolvedValue({ data: { user: { id: USER_ID } }, error: null });
+  mockGetUser.mockResolvedValue({ data: { claims: { sub: USER_ID } }, error: null });
 });
 
 describe("lookupFamily", () => {
@@ -46,7 +46,19 @@ describe("lookupFamily", () => {
       ok: true,
       userId: USER_ID,
       familyId: FAMILY_ID,
+      timezone: "America/New_York",
     });
+  });
+
+  it("reads the family's time zone in the same query", async () => {
+    membershipReturns({ data: { family_id: FAMILY_ID, families: { timezone: "America/Chicago" } }, error: null });
+    expect(await lookupFamily()).toMatchObject({ ok: true, timezone: "America/Chicago" });
+  });
+
+  it("treats a session that fails verification as signed out", async () => {
+    mockGetUser.mockResolvedValue({ data: null, error: { message: "invalid JWT" } });
+    expect(await lookupFamily()).toEqual({ ok: false, reason: "unauthenticated" });
+    expect(mockFrom).not.toHaveBeenCalled();
   });
 
   it("separates a failed read from an absent family", async () => {

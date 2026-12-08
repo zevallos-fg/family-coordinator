@@ -1,24 +1,19 @@
 "use client";
 
-import posthog from "posthog-js";
-import { PostHogProvider as PHProvider } from "posthog-js/react";
 import { useEffect } from "react";
+import { loadPostHog } from "@/lib/posthog-lazy";
 
-const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
-
+/** Starts analytics once the page has nothing better to do. */
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    // No key, no init. The `!` here used to hand posthog `undefined` in any
-    // environment without analytics configured — which is now every CI run,
-    // deliberately: a test suite must not write into real product analytics.
-    if (typeof window !== "undefined" && POSTHOG_KEY) {
-      posthog.init(POSTHOG_KEY, {
-        api_host: process.env.NEXT_PUBLIC_POSTHOG_HOST,
-        capture_pageview: "history_change",
-        person_profiles: "identified_only",
-      });
+    const start = () => void loadPostHog();
+    if ("requestIdleCallback" in window) {
+      const id = window.requestIdleCallback(start, { timeout: 4000 });
+      return () => window.cancelIdleCallback(id);
     }
+    const id = setTimeout(start, 2000);
+    return () => clearTimeout(id);
   }, []);
 
-  return <PHProvider client={posthog}>{children}</PHProvider>;
+  return <>{children}</>;
 }

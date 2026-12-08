@@ -34,16 +34,12 @@ type DueRow = { source_id: string; source_table: string; item: string; due_on: s
  */
 export default async function HomePage() {
   const supabase = await createClient();
-  const { familyId } = await requireFamily();
+  const { familyId, timezone: tz } = await requireFamily();
   // Google calendars reach the app through Fernando's connector, so anyone
   // else shares theirs with that account once. Read locally from the session.
   const { data: claims } = await supabase.auth.getClaims();
   const myEmail = (claims?.claims?.email as string | undefined)?.toLowerCase() ?? null;
   const shareWith = myEmail && myEmail !== CALENDAR_SYNC_ACCOUNT ? CALENDAR_SYNC_ACCOUNT : null;
-
-  const { data: fam } = await supabase.from("families").select("timezone").eq("id", familyId).maybeSingle();
-  // supabase-error-ignored: a missing timezone falls back to the family's usual one.
-  const tz = fam?.timezone ?? "America/New_York";
   const todayLocal = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 
   const nowMs = new Date().getTime();
