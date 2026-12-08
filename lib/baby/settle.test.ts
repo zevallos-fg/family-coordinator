@@ -89,3 +89,37 @@ describe("time zones", () => {
     expect(night).toMatchObject({ label: "Night", date: "2026-10-22" });
   });
 });
+
+describe("put down and trials", () => {
+  it("validates how they were put down", async () => {
+    const { sleepSettleFields: f } = await import("./settle");
+    expect(f({ asleepAt: t(22, "08:50"), putDown: "drowsy" })).toEqual({ put_down: "drowsy" });
+    expect(() => f({ asleepAt: t(22, "08:50"), putDown: "flying" })).toThrow(/put_down/);
+  });
+  it("reads trials and notes, and compares a trial's sleeps with the week before", async () => {
+    const { trialsFrom, compareTrial, trialPayload, notePayload, appliesTo } = await import("./settle");
+    const trialEv = { id: "tr", event_type: "note", started_at: t(22, "00:00"), ended_at: null, payload: trialPayload({ title: "Crib, swaddled, put down asleep", appliesTo: "nap1" }) };
+    const noteEv = { id: "no", event_type: "note", started_at: t(22, "10:00"), ended_at: null, payload: notePayload({ text: "first try in the crib", trialId: "tr" }) };
+    const { trials, notes } = trialsFrom([trialEv, noteEv, { id: "x", event_type: "note", started_at: t(1, "00:00"), ended_at: null, payload: { kind: "reference" } }]);
+    expect(trials).toEqual([{ id: "tr", title: "Crib, swaddled, put down asleep", appliesTo: "nap1", details: null, start: Date.parse(t(22, "00:00")), end: null }]);
+    expect(notes[0]).toMatchObject({ text: "first try in the crib", trialId: "tr" });
+    expect(appliesTo(trials[0], { napIndex: 2 })).toBe(false);
+    const rows = sleepRows(
+      [
+        sleep("n20", t(20, "01:00"), t(20, "06:30")),
+        sleep("a20", t(20, "08:10"), t(20, "09:00"), { settle_started_at: t(20, "07:50"), mood: "fussy" }),
+        sleep("b20", t(20, "11:00"), t(20, "12:00")),
+        sleep("n22", t(22, "01:00"), t(22, "06:30")),
+        sleep("a22", t(22, "08:00"), t(22, "09:30"), { settle_started_at: t(22, "07:50"), mood: "calm", put_down: "asleep" }),
+      ],
+      NOW
+    ).rows;
+    expect(rows.find((r) => r.id === "a22")!.putDown).toBe("asleep");
+    const c = compareTrial(trials[0], rows, NOW);
+    expect(c.before).toMatchObject({ sleeps: 1, settleMed: 20, durationMed: 50, fussyPlus: 1, withMood: 1 });
+    expect(c.since).toMatchObject({ sleeps: 1, settleMed: 10, durationMed: 90, fussyPlus: 0, withMood: 1 });
+    expect(() => trialPayload({ title: " " })).toThrow();
+    expect(() => trialPayload({ title: "x", appliesTo: "lunch" })).toThrow(/applies_to/);
+    expect(() => notePayload({ text: "" })).toThrow();
+  });
+});

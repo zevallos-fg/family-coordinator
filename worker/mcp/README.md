@@ -96,6 +96,9 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 | `nutrition_today` | reads `care_profiles`, `person_nutrition_targets`, `care_logs` — a day's food against the sourced breastfeeding intakes, plus movement and the exercise-clearance gate |
 | `set_food_goal` | `person_nutrition_targets` (append; latest start_date in effect wins) |
 | `log_settle_attempt` | `baby_events` (settle, outcome stopped) — a settling attempt that didn't end in sleep |
+| `add_sleep_trial` | `baby_events` (note, kind trial) — something they're trying; compared against the week before in `sleep_patterns` |
+| `end_sleep_trial` | `baby_events` (closes the trial) |
+| `add_sleep_note` | `baby_events` (note, kind sleep_note), optionally tied to a trial |
 | `sleep_patterns` | reads `baby_events` (sleep, settle, reference notes) — naps by number, awake window before, minutes to settle, what was tried and what worked (`lib/baby/settle.ts`) |
 
 The baby-log tools build their rows with `src/baby.ts`, which is tested against

@@ -1,5 +1,5 @@
 import { formatDuration } from "./format";
-import { methodLabel, moodLabel } from "./settle";
+import { methodLabel, moodLabel, putDownLabel } from "./settle";
 import { bottleAmountLabel, isBottle } from "./bottle";
 import { growthSummary } from "./growth";
 import { SIZE_LABELS } from "./events";
@@ -129,7 +129,12 @@ export function eventSummary(
     case "growth":
       return growthSummary(p);
     case "sleep":
-      return [str(p, "location"), str(p, "worked") ? methodLabel(str(p, "worked")) : null, str(p, "mood") ? moodLabel(str(p, "mood")) : null]
+      return [
+        str(p, "location"),
+        str(p, "worked") ? methodLabel(str(p, "worked")) : null,
+        str(p, "mood") ? moodLabel(str(p, "mood")) : null,
+        str(p, "put_down") ? `put down ${putDownLabel(str(p, "put_down")).toLowerCase()}` : null,
+      ]
         .filter(Boolean)
         .join(" · ") || null;
     case "pump": {

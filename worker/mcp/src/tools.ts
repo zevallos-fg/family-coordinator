@@ -4,15 +4,22 @@ import { SLEEP_LOCATIONS } from "../../../lib/baby/locations";
 import { spanProblem, startProblem } from "../../../lib/baby/plausible";
 // Settling (Yenny's sleep log): same validation and pattern math as /baby/sleep/patterns.
 import {
+  APPLIES_VALUES,
   METHOD_VALUES,
   MOOD_VALUES,
+  PUT_DOWN_VALUES,
   SettleError,
   WORKED_VALUES,
+  appliesLabel,
   byMethod,
   byNap,
+  compareTrial,
   methodLabel,
+  notePayload,
   sleepRows,
   sleepSettleFields,
+  trialPayload,
+  trialsFrom,
 } from "../../../lib/baby/settle";
 // Shared with the app so an event booked in chat starts with exactly the same
 // sourced checklist as one added on the Plan screen.
@@ -410,6 +417,7 @@ export const TOOL_DEFINITIONS = [
         tried: { type: "array", items: { type: "string", enum: METHOD_VALUES }, description: "Everything tried to settle them, in order." },
         worked: { type: "string", enum: WORKED_VALUES, description: "What finally worked; 'own' = fell asleep on their own." },
         mood: { type: "string", enum: MOOD_VALUES, description: "How they went down." },
+        put_down: { type: "string", enum: PUT_DOWN_VALUES, description: "How they were when laid down: asleep, drowsy or awake." },
         note: { type: "string" },
       },
       required: ["kid", "started_at"],
@@ -430,6 +438,40 @@ export const TOOL_DEFINITIONS = [
         mood: { type: "string", enum: MOOD_VALUES },
       },
       required: ["kid", "started_at", "ended_at"],
+    },
+  },
+  {
+    name: "add_sleep_trial",
+    description:
+      "Start a sleep trial: something the parents decided to try, e.g. 'crib for the first nap', 'swaddle, put down asleep'. " +
+      "sleep_patterns then compares the sleeps it applies to against the week before it started. Log each night's or nap's " +
+      "observations with add_sleep_note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: KID,
+        title: { type: "string", description: "What they're trying, in their words." },
+        applies_to: { type: "string", enum: APPLIES_VALUES, description: "nap1 = first nap, naps, bedtime = night, all." },
+        details: { type: "string" },
+        started_on: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+      },
+      required: ["kid", "title"],
+    },
+  },
+  {
+    name: "end_sleep_trial",
+    description: "Stop a sleep trial (they're no longer trying it). Give its id from sleep_patterns.",
+    inputSchema: { type: "object", properties: { kid: KID, trial_id: { type: "string" } }, required: ["kid", "trial_id"] },
+  },
+  {
+    name: "add_sleep_note",
+    description:
+      "Add a sleep note in the parent's words, e.g. 'today: swaddled, put in crib asleep for nap 1, woke after 20 min'. " +
+      "Attach it to a trial with trial_id when it's about one.",
+    inputSchema: {
+      type: "object",
+      properties: { kid: KID, text: { type: "string" }, trial_id: { type: "string" }, at: { type: "string", description: "ISO-8601; defaults to now." } },
+      required: ["kid", "text"],
     },
   },
   {
@@ -1041,6 +1083,7 @@ export const HANDLERS: Record<string, Handler> = {
             tried: args.tried,
             worked: args.worked ?? (Array.isArray(args.tried) && args.tried.length ? args.tried[args.tried.length - 1] : undefined),
             mood: args.mood,
+            putDown: args.put_down,
           })
         ),
       },
@@ -1072,17 +1115,79 @@ export const HANDLERS: Record<string, Handler> = {
     return { recorded: "settle_attempt", id: row.id, kid: kid.name };
   },
 
+  async add_sleep_trial(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const payload = settleFields(() => trialPayload({ title: args.title, appliesTo: args.applies_to, details: args.details }));
+    const tz = await familyTz(db, familyId);
+    const startedOn = str(args, "started_on", false) || localDate(Date.now(), tz);
+    const [start] = nutrition(() => localDayBounds(startedOn, tz));
+    const row = await db.insert<{ id: string }>("baby_events", {
+      family_id: familyId,
+      kid_id: kid.id,
+      event_type: "note",
+      started_at: new Date(start).toISOString(),
+      payload,
+      note: payload.title,
+      logged_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "sleep_trial", id: row.id, kid: kid.name, since: startedOn };
+  },
+
+  async end_sleep_trial(db, _userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const id = str(args, "trial_id");
+    const found = await db.select<{ id: string }>(
+      "baby_events",
+      `select=id&id=eq.${encodeURIComponent(id)}&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=eq.trial&ended_at=is.null`
+    );
+    if (!found.length) throw new ToolError("no running trial with that id for this child; read sleep_patterns for the ids");
+    await db.rpc("fn_baby_update", { p_id: id, p_ended_at: new Date().toISOString() });
+    return { recorded: "sleep_trial_stopped", id };
+  },
+
+  async add_sleep_note(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const trialId = str(args, "trial_id", false) || null;
+    if (trialId) {
+      const found = await db.select<{ id: string }>(
+        "baby_events",
+        `select=id&id=eq.${encodeURIComponent(trialId)}&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=eq.trial`
+      );
+      if (!found.length) throw new ToolError("trial_id doesn't match a trial for this child");
+    }
+    const payload = settleFields(() => notePayload({ text: args.text, trialId }));
+    const row = await db.insert<{ id: string }>("baby_events", {
+      family_id: familyId,
+      kid_id: kid.id,
+      event_type: "note",
+      started_at: optionalTimestamp(args, "at") ?? new Date().toISOString(),
+      payload,
+      note: payload.text,
+      logged_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "sleep_note", id: row.id };
+  },
+
   async sleep_patterns(db, _userId, familyId, args) {
     const kid = await resolveKid(db, familyId, str(args, "kid"));
     const days = Number.isInteger(args.days) ? Math.min(60, Math.max(1, args.days as number)) : 14;
     const tz = await familyTz(db, familyId);
     const now = Date.now();
     const from = now - days * 86_400_000;
+    const trialEvents = await db.select<{ id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown }>(
+      "baby_events",
+      `select=id,event_type,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=in.(trial,sleep_note)&order=started_at.desc&limit=500`
+    );
+    const { trials, notes: sleepNotes } = trialsFrom(trialEvents);
+    // Far enough back to compare each recent trial with the week before it.
+    const loadFrom = trials.filter((t) => t.start > now - 60 * 86_400_000).reduce((m, t) => Math.min(m, t.start - 8 * 86_400_000), from - 86_400_000);
     const [events, notes] = await Promise.all([
       db.select<{ id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown }>(
         "baby_events",
         `select=id,event_type,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=in.(sleep,settle)` +
-          `&started_at=gte.${encodeURIComponent(new Date(from - 86_400_000).toISOString())}&order=started_at.asc&limit=3000`
+          `&started_at=gte.${encodeURIComponent(new Date(loadFrom).toISOString())}&order=started_at.asc&limit=3000`
       ),
       db.select<{ payload: { category?: string; text?: string; detail?: string | null; source?: string; position?: number } }>(
         "baby_events",
@@ -1127,9 +1232,27 @@ export const HANDLERS: Record<string, Handler> = {
         tried: r.tried.map(methodLabel),
         worked: r.worked ? methodLabel(r.worked) : null,
         mood: r.mood,
+        put_down: r.putDown,
         location: r.location,
       })),
       stopped_attempts: failed.map((f) => ({ at: new Date(f.at).toISOString(), minutes: f.minutes, tried: f.tried.map(methodLabel), mood: f.mood })),
+      trials: trials
+        .filter((t) => t.end === null || t.end >= from)
+        .map((t) => {
+          const c = compareTrial(t, all.rows, now);
+          return {
+            id: t.id,
+            trying: t.title,
+            details: t.details,
+            applies_to: appliesLabel(t.appliesTo),
+            since: new Date(t.start).toISOString(),
+            stopped: t.end ? new Date(t.end).toISOString() : null,
+            week_before: { sleeps: c.before.sleeps, median_minutes_to_settle: c.before.settleMed, median_slept_min: c.before.durationMed, fussy_or_crying: `${c.before.fussyPlus} of ${c.before.withMood}` },
+            since_start: { sleeps: c.since.sleeps, median_minutes_to_settle: c.since.settleMed, median_slept_min: c.since.durationMed, fussy_or_crying: `${c.since.fussyPlus} of ${c.since.withMood}` },
+            notes: sleepNotes.filter((n) => n.trialId === t.id).map((n) => ({ at: new Date(n.at).toISOString(), text: n.text })),
+          };
+        }),
+      sleep_notes: sleepNotes.filter((n) => n.at >= from).map((n) => ({ at: new Date(n.at).toISOString(), text: n.text, trial_id: n.trialId })),
       reference_notes: notes
         .sort((a, b) => (a.payload.position ?? 0) - (b.payload.position ?? 0))
         .map((n) => ({ category: n.payload.category, text: n.payload.text, detail: n.payload.detail ?? null, source: n.payload.source })),
