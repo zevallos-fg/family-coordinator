@@ -6,6 +6,7 @@ import { KidsCard } from "@/components/home/KidsCard";
 import { CareCard } from "@/components/home/CareCard";
 import { HomeHeader } from "@/components/home/HomeHeader";
 import { WhatsNew } from "@/components/home/WhatsNew";
+import { EmailApprovals, type EmailDraft } from "@/components/emails/EmailApprovals";
 import { CaptureBar } from "@/components/home/CaptureBar";
 import { ScheduleCard } from "@/components/home/ScheduleCard";
 import type { Block, FamilyEvent, Import } from "@/lib/calendar/schedule";
@@ -48,7 +49,7 @@ export default async function HomePage() {
   const nowMs = new Date().getTime();
   const weekAhead = new Date(nowMs + 7 * 86_400_000).toISOString();
   const recent = new Date(nowMs - 2 * 3600_000).toISOString();
-  const [dueRes, anytimeRes, groceryRes, mealRes, inboxRes, eventsRes, blocksRes, importsRes, membersRes, kidsRes] = await Promise.all([
+  const [dueRes, anytimeRes, groceryRes, mealRes, inboxRes, eventsRes, blocksRes, importsRes, membersRes, kidsRes, draftsRes] = await Promise.all([
     supabase
       .from("v_whats_due")
       .select("source_id, source_table, item, due_on, bucket")
@@ -90,9 +91,16 @@ export default async function HomePage() {
     supabase.from("schedule_imports").select("person_user_id, source, range_from, range_to").eq("family_id", familyId).gt("range_to", recent).limit(100),
     supabase.from("family_members").select("user_id, users(full_name)").eq("family_id", familyId),
     supabase.from("kids").select("id, name").eq("family_id", familyId),
+    supabase
+      .from("email_drafts")
+      .select("id, to_addresses, cc_addresses, subject, body, why, send_from, status, updated_at")
+      .eq("family_id", familyId)
+      .in("status", ["draft", "approved"])
+      .order("created_at")
+      .limit(10),
   ]);
 
-  const failed = [dueRes, anytimeRes, groceryRes, mealRes, eventsRes, blocksRes, importsRes].some((r) => r.error);
+  const failed = [dueRes, anytimeRes, groceryRes, mealRes, eventsRes, blocksRes, importsRes, draftsRes].some((r) => r.error);
   const due = (dueRes.data ?? []) as unknown as DueRow[];
   const todayRows = due.filter((d) => d.bucket === "today");
   const overdue = due.filter((d) => d.bucket === "overdue");
@@ -134,6 +142,8 @@ export default async function HomePage() {
       )}
 
       <div className="space-y-2.5">
+        <EmailApprovals drafts={(draftsRes.data ?? []) as EmailDraft[]} />
+
         <WhatsNew shareWith={shareWith} />
 
         <KidsCard familyId={familyId} />

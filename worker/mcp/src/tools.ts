@@ -822,6 +822,45 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "draft_email",
+    description:
+      "Propose an email for a person to approve. It is NOT sent: it waits in the Family app under 'Waiting for your OK' " +
+      "until Fernando or Yenny taps Approve there. Claude can never approve an email. Use it for anything that would go " +
+      "to someone outside the family (a return request, a question to a school, a reply). In chat, show the person the " +
+      "full draft (to, subject, body) and say it's waiting for their OK in the app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Email addresses." },
+        cc: { type: "array", items: { type: "string" } },
+        subject: { type: "string" },
+        body: { type: "string", description: "Plain text, in the sender's voice, signed with their name." },
+        why: { type: "string", description: "One line on why this email, e.g. 'Coterie return: 30-day window ends Dec 14'." },
+        send_from: { type: "string", enum: ["fernando", "yenny"], description: "Whose Gmail it goes out from. Only Fernando's is connected today." },
+        reply_to_thread: { type: "string", description: "Optional Gmail thread id to reply in." },
+        capture_id: { type: "string", description: "Optional: the inbox item this answers." },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+  {
+    name: "emails_to_send",
+    description:
+      "Emails a person has approved in the app and that haven't been sent yet. Send each one EXACTLY as stored (to, cc, " +
+      "subject, body) with the Gmail connector's send_message, then call mark_email_sent with the Gmail message id. Never " +
+      "send anything that isn't in this list.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "mark_email_sent",
+    description: "Record that an approved email was sent, with the Gmail message id. Refused for an email that wasn't approved.",
+    inputSchema: {
+      type: "object",
+      properties: { draft_id: { type: "string" }, gmail_message_id: { type: "string" } },
+      required: ["draft_id", "gmail_message_id"],
+    },
+  },
+  {
     name: "care_status",
     description:
       "A grown-up's recovery picture (e.g. Yenny after the birth): days since birth, the last blood pressure " +
@@ -1830,6 +1869,53 @@ export const HANDLERS: Record<string, Handler> = {
     if (rows.length !== 1) throw new ToolError(`no inbox item ${id}; call inbox_pending for ids`);
     return { recorded: "inbox_answer", id, status };
   },
+  async draft_email(db, userId, familyId, args) {
+    const list = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]).map((x) => String(x).trim().toLowerCase()).filter(Boolean) : []);
+    const to = list("to");
+    const cc = list("cc");
+    const bad = [...to, ...cc].filter((a) => !EMAIL_RE.test(a));
+    if (!to.length) throw new ToolError("to needs at least one address");
+    if (bad.length) throw new ToolError(`not an email address: ${bad.join(", ")}`);
+    const sendFrom = args.send_from === undefined ? "fernando" : oneOf(args, "send_from", ["fernando", "yenny"]);
+    const row = await db.insert<{ id: string }>("email_drafts", {
+      family_id: familyId,
+      to_addresses: to,
+      cc_addresses: cc,
+      subject: str(args, "subject").slice(0, 300),
+      body: str(args, "body").slice(0, 20000),
+      why: str(args, "why", false) || null,
+      send_from: sendFrom,
+      reply_to_thread: str(args, "reply_to_thread", false) || null,
+      capture_id: str(args, "capture_id", false) || null,
+      requested_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return {
+      recorded: "email_draft",
+      id: row.id,
+      status: "waiting for approval",
+      sent: false,
+      approve_in: "https://family-coordinator.vercel.app/home",
+      note: "Not sent. A person approves it in the app; only then can it be sent.",
+    };
+  },
+  async emails_to_send(db, _userId, familyId) {
+    return db.select(
+      "email_drafts",
+      `select=id,to_addresses,cc_addresses,subject,body,send_from,reply_to_thread,approved_at,approver:approved_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&status=eq.approved&order=approved_at.asc&limit=20`
+    );
+  },
+  async mark_email_sent(db, _userId, familyId, args) {
+    const id = str(args, "draft_id");
+    const rows = await db.update<{ id: string }>(
+      "email_drafts",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&status=eq.approved&select=id`,
+      { status: "sent", sent_at: new Date().toISOString(), gmail_message_id: str(args, "gmail_message_id").slice(0, 200) }
+    );
+    if (rows.length !== 1) throw new ToolError(`no approved, unsent email ${id}; only emails a person approved in the app can be marked sent`);
+    return { recorded: "email_sent", id };
+  },
   async care_status(db, _userId, familyId, args) {
     const person = await resolvePerson(db, str(args, "person"));
     const since = new Date(Date.now() - 14 * 86_400_000).toISOString();
@@ -2150,6 +2236,7 @@ export function familyScheduleView(input: {
   };
 }
 
+const EMAIL_RE = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
 const IDEA_KINDS = ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"];
 const MOMENT_AREAS = ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"];
 const TRACKING = /^(utm_|igsh|igshid|hvrq|fbclid|gclid|si$|feature$|ref$|ref_src$)/i;

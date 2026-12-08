@@ -1083,6 +1083,101 @@ export type Database = {
           },
         ]
       }
+      email_drafts: {
+        Row: {
+          approved_at: string | null
+          approved_by_user_id: string | null
+          body: string
+          capture_id: string | null
+          cc_addresses: string[]
+          created_at: string
+          family_id: string
+          gmail_message_id: string | null
+          id: string
+          reply_to_thread: string | null
+          requested_by_user_id: string | null
+          send_from: string
+          sent_at: string | null
+          status: string
+          subject: string
+          to_addresses: string[]
+          updated_at: string
+          why: string | null
+          written_by: string
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_by_user_id?: string | null
+          body: string
+          capture_id?: string | null
+          cc_addresses?: string[]
+          created_at?: string
+          family_id: string
+          gmail_message_id?: string | null
+          id?: string
+          reply_to_thread?: string | null
+          requested_by_user_id?: string | null
+          send_from?: string
+          sent_at?: string | null
+          status?: string
+          subject: string
+          to_addresses: string[]
+          updated_at?: string
+          why?: string | null
+          written_by?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by_user_id?: string | null
+          body?: string
+          capture_id?: string | null
+          cc_addresses?: string[]
+          created_at?: string
+          family_id?: string
+          gmail_message_id?: string | null
+          id?: string
+          reply_to_thread?: string | null
+          requested_by_user_id?: string | null
+          send_from?: string
+          sent_at?: string | null
+          status?: string
+          subject?: string
+          to_addresses?: string[]
+          updated_at?: string
+          why?: string | null
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "email_drafts_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_capture_id_fkey"
+            columns: ["capture_id"]
+            isOneToOne: false
+            referencedRelation: "captures"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_requested_by_user_id_fkey"
+            columns: ["requested_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_approved_by_user_id_fkey"
+            columns: ["approved_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       evidence_cards: {
         Row: {
           answer: string
@@ -4438,6 +4533,10 @@ export type Database = {
     Functions: {
       fn_accept_invite: { Args: { p_token: string }; Returns: string }
       fn_age_engine_sync: { Args: never; Returns: number }
+      fn_approve_email_draft: {
+        Args: { p_id: string; p_seen_updated_at: string }
+        Returns: string
+      }
       fn_baby_log: {
         Args: {
           p_at?: string

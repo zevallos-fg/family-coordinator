@@ -90,6 +90,8 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 | `save_idea` / `update_idea` / `list_ideas` | `ideas`: trips, activities, places, gifts, parenting approaches; `planned_event_id` when booked |
 | `log_kid_moment` | `kid_milestones` with `kind` moment / milestone / insight, `logged_at` = when it happened |
 | `inbox_pending` / `answer_inbox` | `captures` with `kind` link/question and `status` new → answered/failed: the app's queue for Claude |
+| `draft_email` | `email_drafts` insert, status draft only. Nothing is sent; a person approves in the app |
+| `emails_to_send` / `mark_email_sent` | approved, unsent drafts; marking sent is refused unless a person approved it. The worker sends `x-family-client: connector` on every request, and `fn_approve_email_draft` refuses any request carrying it |
 | `family_schedule` | reads `family_events`, `schedule_blocks`, `schedule_imports`: per-day events with each parent's work status (held / clash / open / unknown) and what still needs adding to a work calendar |
 | `add_schedule_blocks` | `fn_replace_schedule_blocks`: replaces one person's google / work_photo / manual blocks for a range; work_photo titles are dropped here and refused by the database |
 | `care_status` | reads `care_profiles`, `care_logs`, `v_care_medication_status` — a grown-up's recovery picture with the published BP actions and matched warning signs (`lib/care/rules.ts`) |
