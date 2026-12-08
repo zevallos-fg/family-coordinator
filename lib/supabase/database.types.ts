@@ -395,32 +395,51 @@ export type Database = {
       }
       captures: {
         Row: {
+          answer: string | null
+          answered_at: string | null
+          answered_by: string | null
           category_id: string | null
           completed_at: string | null
           created_at: string
           created_by_user_id: string | null
           family_id: string
           id: string
+          kind: string
+          source_url: string | null
+          status: string
           text: string
           voice_transcription: boolean
         }
+        ComputedFields: never
         Insert: {
+          answer?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
           category_id?: string | null
           completed_at?: string | null
           created_at?: string
           created_by_user_id?: string | null
           family_id: string
           id?: string
+          kind?: string
+          source_url?: string | null
+          status?: string
           text: string
           voice_transcription?: boolean
         }
         Update: {
+          answer?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
           category_id?: string | null
           completed_at?: string | null
           created_at?: string
           created_by_user_id?: string | null
           family_id?: string
           id?: string
+          kind?: string
+          source_url?: string | null
+          status?: string
           text?: string
           voice_transcription?: boolean
         }
@@ -1076,8 +1095,10 @@ export type Database = {
           id: string
           kid_id: string | null
           question: string
+          source_id: string | null
           written_by: string
         }
+        ComputedFields: never
         Insert: {
           answer: string
           child_age_days?: number | null
@@ -1089,6 +1110,7 @@ export type Database = {
           id?: string
           kid_id?: string | null
           question: string
+          source_id?: string | null
           written_by?: string
         }
         Update: {
@@ -1102,6 +1124,7 @@ export type Database = {
           id?: string
           kid_id?: string | null
           question?: string
+          source_id?: string | null
           written_by?: string
         }
         Relationships: [
@@ -1131,6 +1154,13 @@ export type Database = {
             columns: ["kid_id"]
             isOneToOne: false
             referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "evidence_cards_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -1537,6 +1567,97 @@ export type Database = {
           },
         ]
       }
+      ideas: {
+        Row: {
+          created_at: string
+          created_by_user_id: string | null
+          details: Json
+          family_id: string
+          id: string
+          kid_id: string | null
+          kind: string
+          planned_event_id: string | null
+          source_id: string | null
+          status: string
+          summary: string | null
+          tags: string[]
+          title: string
+          updated_at: string
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by_user_id?: string | null
+          details?: Json
+          family_id: string
+          id?: string
+          kid_id?: string | null
+          kind: string
+          planned_event_id?: string | null
+          source_id?: string | null
+          status?: string
+          summary?: string | null
+          tags?: string[]
+          title: string
+          updated_at?: string
+          written_by?: string
+        }
+        Update: {
+          created_at?: string
+          created_by_user_id?: string | null
+          details?: Json
+          family_id?: string
+          id?: string
+          kid_id?: string | null
+          kind?: string
+          planned_event_id?: string | null
+          source_id?: string | null
+          status?: string
+          summary?: string | null
+          tags?: string[]
+          title?: string
+          updated_at?: string
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ideas_created_by_user_id_fkey"
+            columns: ["created_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_kid_id_fkey"
+            columns: ["kid_id"]
+            isOneToOne: false
+            referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_planned_event_id_fkey"
+            columns: ["planned_event_id"]
+            isOneToOne: false
+            referencedRelation: "family_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inbox_emails: {
         Row: {
           body: string | null
@@ -1853,27 +1974,40 @@ export type Database = {
           family_id: string
           id: string
           kid_id: string
+          kind: string
           logged_at: string
           milestone_type: string
           notes: string | null
+          recorded_by_user_id: string | null
+          source_id: string | null
+          written_by: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           family_id: string
           id?: string
           kid_id: string
+          kind?: string
           logged_at: string
           milestone_type: string
           notes?: string | null
+          recorded_by_user_id?: string | null
+          source_id?: string | null
+          written_by?: string
         }
         Update: {
           created_at?: string
           family_id?: string
           id?: string
           kid_id?: string
+          kind?: string
           logged_at?: string
           milestone_type?: string
           notes?: string | null
+          recorded_by_user_id?: string | null
+          source_id?: string | null
+          written_by?: string
         }
         Relationships: [
           {
@@ -1888,6 +2022,20 @@ export type Database = {
             columns: ["kid_id"]
             isOneToOne: false
             referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kid_milestones_recorded_by_user_id_fkey"
+            columns: ["recorded_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kid_milestones_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -2994,12 +3142,15 @@ export type Database = {
           prep_time_min: number | null
           rotation_status: string | null
           servings: number | null
+          source_id: string | null
           source_image: string | null
           source_url: string | null
           tags: string[] | null
           times_cooked: number
           title: string
+          written_by: string
         }
+        ComputedFields: never
         Insert: {
           cook_time_min?: number | null
           created_at?: string
@@ -3014,11 +3165,13 @@ export type Database = {
           prep_time_min?: number | null
           rotation_status?: string | null
           servings?: number | null
+          source_id?: string | null
           source_image?: string | null
           source_url?: string | null
           tags?: string[] | null
           times_cooked?: number
           title: string
+          written_by?: string
         }
         Update: {
           cook_time_min?: number | null
@@ -3034,11 +3187,13 @@ export type Database = {
           prep_time_min?: number | null
           rotation_status?: string | null
           servings?: number | null
+          source_id?: string | null
           source_image?: string | null
           source_url?: string | null
           tags?: string[] | null
           times_cooked?: number
           title?: string
+          written_by?: string
         }
         Relationships: [
           {
@@ -3053,6 +3208,13 @@ export type Database = {
             columns: ["family_id"]
             isOneToOne: false
             referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recipes_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -3357,6 +3519,85 @@ export type Database = {
             columns: ["family_id"]
             isOneToOne: false
             referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shared_sources: {
+        Row: {
+          author: string | null
+          caption: string | null
+          created_at: string
+          credits_spent: number
+          duration_s: number | null
+          extraction_path: string | null
+          family_id: string
+          id: string
+          language: string | null
+          platform: string
+          shared_at: string
+          shared_by_user_id: string | null
+          title: string | null
+          transcript: string | null
+          updated_at: string
+          url: string
+          weak_points: string | null
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          author?: string | null
+          caption?: string | null
+          created_at?: string
+          credits_spent?: number
+          duration_s?: number | null
+          extraction_path?: string | null
+          family_id: string
+          id?: string
+          language?: string | null
+          platform?: string
+          shared_at?: string
+          shared_by_user_id?: string | null
+          title?: string | null
+          transcript?: string | null
+          updated_at?: string
+          url: string
+          weak_points?: string | null
+          written_by?: string
+        }
+        Update: {
+          author?: string | null
+          caption?: string | null
+          created_at?: string
+          credits_spent?: number
+          duration_s?: number | null
+          extraction_path?: string | null
+          family_id?: string
+          id?: string
+          language?: string | null
+          platform?: string
+          shared_at?: string
+          shared_by_user_id?: string | null
+          title?: string | null
+          transcript?: string | null
+          updated_at?: string
+          url?: string
+          weak_points?: string | null
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shared_sources_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shared_sources_shared_by_user_id_fkey"
+            columns: ["shared_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
             referencedColumns: ["id"]
           },
         ]

@@ -77,6 +77,15 @@ export class UserClient {
     return rows[0];
   }
 
+  /** PATCH rows matching `query` (a PostgREST filter). RLS decides which rows can change. */
+  async update<T = unknown>(table: string, query: string, patch: Record<string, unknown>): Promise<T[]> {
+    return (await this.request(`${table}?${query}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+      headers: { Prefer: "return=representation" },
+    })) as T[];
+  }
+
   async select<T = unknown>(table: string, query: string): Promise<T[]> {
     return (await this.request(`${table}?${query}`)) as T[];
   }
