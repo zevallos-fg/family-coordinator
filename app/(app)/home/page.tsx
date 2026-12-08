@@ -1,36 +1,31 @@
 import Link from "next/link";
-import { CalendarDays, ListChecks, UtensilsCrossed } from "lucide-react";
+import { Brain, PiggyBank, UtensilsCrossed } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { requireFamily } from "@/lib/auth/current-family";
 import { KidsCard } from "@/components/home/KidsCard";
 import { CareCard } from "@/components/home/CareCard";
 import { HomeHeader } from "@/components/home/HomeHeader";
 import { CaptureBar } from "@/components/home/CaptureBar";
+import { ScheduleCard } from "@/components/home/ScheduleCard";
+import type { Block, FamilyEvent, Import } from "@/lib/calendar/schedule";
 
 export const dynamic = "force-dynamic";
 
 type DueRow = { source_id: string; source_table: string; item: string; due_on: string; bucket: string };
 
-/** "Thu" for a date this week, "Oct 30" further out. */
-function dayLabel(isoDate: string, bucket: string): string {
-  const [y, m, d] = isoDate.slice(0, 10).split("-").map(Number);
-  const date = new Date(y, m - 1, d);
-  return bucket === "this_week"
-    ? date.toLocaleDateString("en-US", { weekday: "short" })
-    : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
-}
-
 /**
- * Home: four rooms and one way in.
+ * Home: the four modules (Dec 2026).
  *
- *   Kids   — live, client-side (timers tick; see KidsCard)
- *   Today  — what is due today or overdue, plus undated to-dos
- *   Food   — tonight's dinner and the shopping list by store
- *   Plan   — the rest of the week, then what is next beyond it
+ *   Kids        — live, client-side (timers tick; see KidsCard) → /baby
+ *   Schedule    — the family's calendars: booked events, synced Google events,
+ *                 and family events that clash with or aren't on a work
+ *                 calendar → /calendar
+ *   Money       — the finance module (in review; says so until it lands)
+ *   Brain dump  — what's due, open to-dos, unsorted notes, and the capture bar
  *
- * The capture bar at the bottom is the mind dump: it feeds all four. Every card
- * opens the full screen it summarises, so this page never grows its own copy of
- * a list.
+ * Care (when someone has a care profile) and Food sit below. Every card opens
+ * the full screen it summarises, so this page never grows its own copy of a
+ * list.
  */
 export default async function HomePage() {
   const supabase = await createClient();
@@ -41,8 +36,10 @@ export default async function HomePage() {
   const tz = fam?.timezone ?? "America/New_York";
   const todayLocal = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 
-  const weekAhead = new Date(new Date().getTime() + 7 * 86_400_000).toISOString();
-  const [dueRes, anytimeRes, groceryRes, mealRes, inboxRes, eventsRes] = await Promise.all([
+  const nowMs = new Date().getTime();
+  const weekAhead = new Date(nowMs + 7 * 86_400_000).toISOString();
+  const recent = new Date(nowMs - 2 * 3600_000).toISOString();
+  const [dueRes, anytimeRes, groceryRes, mealRes, inboxRes, eventsRes, blocksRes, importsRes, membersRes, kidsRes] = await Promise.all([
     supabase
       .from("v_whats_due")
       .select("source_id, source_table, item, due_on, bucket")
@@ -68,38 +65,35 @@ export default async function HomePage() {
       .is("completed_at", null),
     supabase
       .from("family_events")
-      .select("id, title, starts_at, kids(name)")
+      .select("id, title, kind, starts_at, ends_at, kid_id, location, status")
       .eq("family_id", familyId)
       .eq("status", "planned")
-      .gte("starts_at", new Date(new Date().getTime() - 2 * 3600_000).toISOString())
+      .gte("starts_at", recent)
       .lt("starts_at", weekAhead)
       .order("starts_at"),
+    supabase
+      .from("schedule_blocks")
+      .select("id, person_user_id, source, kind, starts_at, ends_at, all_day, label, calendar")
+      .eq("family_id", familyId)
+      .lt("starts_at", weekAhead)
+      .gt("ends_at", recent)
+      .limit(500),
+    supabase.from("schedule_imports").select("person_user_id, source, range_from, range_to").eq("family_id", familyId).gt("range_to", recent).limit(100),
+    supabase.from("family_members").select("user_id, users(full_name)").eq("family_id", familyId),
+    supabase.from("kids").select("id, name").eq("family_id", familyId),
   ]);
 
-  const failed = [dueRes, anytimeRes, groceryRes, mealRes, eventsRes].some((r) => r.error);
+  const failed = [dueRes, anytimeRes, groceryRes, mealRes, eventsRes, blocksRes, importsRes].some((r) => r.error);
   const due = (dueRes.data ?? []) as unknown as DueRow[];
   const todayRows = due.filter((d) => d.bucket === "today");
   const overdue = due.filter((d) => d.bucket === "overdue");
   const anytime = anytimeRes.data ?? [];
   const todayList = [...todayRows.map((d) => d.item), ...overdue.map((d) => d.item), ...anytime.map((t) => t.title)];
-  // Booked events first (they have a time), then dated to-dos this week and beyond.
-  const booked = ((eventsRes.data ?? []) as unknown as Array<{ id: string; title: string; starts_at: string; kids: { name: string } | null }>).map(
-    (e) => ({
-      key: `event-${e.id}`,
-      href: `/plan/${e.id}`,
-      label: `${new Date(e.starts_at).toLocaleDateString("en-US", { weekday: "short", timeZone: tz })} ${new Date(e.starts_at)
-        .toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz })
-        .toLowerCase()} · ${e.kids?.name ? `${e.kids.name} ` : ""}${e.title}`,
-    })
-  );
-  const planRows = [
-    ...booked,
-    ...[...due.filter((d) => d.bucket === "this_week"), ...due.filter((d) => d.bucket === "ahead")].map((r) => ({
-      key: `${r.source_table}-${r.source_id}`,
-      href: "/now",
-      label: `${dayLabel(r.due_on, r.bucket)} · ${r.item}`,
-    })),
-  ].slice(0, 3);
+  const adults = (membersRes.data ?? []).map((m) => ({
+    id: m.user_id,
+    name: ((m.users as { full_name: string | null } | null)?.full_name ?? "Someone").split(" ")[0],
+  }));
+  const comingUp = due.filter((d) => d.bucket === "this_week").length;
 
   const byStore = new Map<string, number>();
   for (const g of groceryRes.data ?? []) {
@@ -132,65 +126,67 @@ export default async function HomePage() {
 
       <div className="space-y-2.5">
         <KidsCard familyId={familyId} />
+
+        <ScheduleCard
+          events={(eventsRes.data ?? []) as FamilyEvent[]}
+          blocks={(blocksRes.data ?? []) as Block[]}
+          imports={(importsRes.data ?? []) as Import[]}
+          adults={adults}
+          kids={kidsRes.data ?? []}
+          tz={tz}
+          nowMs={nowMs}
+        />
+
+        <section className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-money">
+          <span className="mb-1 flex items-center gap-1.5 font-medium text-violet-600">
+            <PiggyBank className="h-4 w-4" aria-hidden /> Money
+          </span>
+          <span className="block text-xs text-stone-800">The finance module is built and waiting on one call: full, or slim.</span>
+          <span className="block text-[11px] text-stone-500">Debts, bills due, budget vs. actual and weekly checks land here once it&apos;s merged.</span>
+        </section>
+
+        <section className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-brain">
+          <Link href="/now" className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 font-medium text-amber-600">
+              <Brain className="h-4 w-4" aria-hidden /> Brain dump
+            </span>
+            <span className="text-xs text-stone-500">
+              {[anytime.length && `${anytime.length} to-dos`, (inboxRes.count ?? 0) > 0 && `${inboxRes.count} to sort`].filter(Boolean).join(" · ") || "all clear"}
+            </span>
+          </Link>
+          {todayList.length === 0 ? (
+            <span className="block text-xs text-stone-500">Nothing due today{comingUp ? ` · ${comingUp} later this week` : ""}</span>
+          ) : (
+            <Link href="/now" className="block">
+              {todayList.slice(0, 3).map((t, i) => (
+                <span key={i} className="block truncate text-xs text-stone-800">
+                  {t}
+                </span>
+              ))}
+              {(todayList.length > 3 || overdue.length > 0) && (
+                <span className="block text-xs text-stone-500">
+                  {[todayList.length > 3 && `+${todayList.length - 3} more`, overdue.length > 0 && `${overdue.length} overdue`].filter(Boolean).join(" · ")}
+                </span>
+              )}
+            </Link>
+          )}
+          <CaptureBar inboxCount={inboxRes.count ?? 0} />
+        </section>
+
         <CareCard familyId={familyId} />
 
-        <div className="grid grid-cols-2 gap-2.5">
-          <Link href="/now" className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-today">
-            <span className="mb-1.5 flex items-center gap-1.5 font-medium text-amber-600">
-              <ListChecks className="h-4 w-4" aria-hidden /> Today
-            </span>
-            {todayList.length === 0 ? (
-              <span className="block text-xs text-stone-500">Nothing due</span>
-            ) : (
-              <>
-                {todayList.slice(0, 2).map((t, i) => (
-                  <span key={i} className="block truncate text-xs text-stone-800">
-                    {t}
-                  </span>
-                ))}
-                {(todayList.length > 2 || overdue.length > 0) && (
-                  <span className="block text-xs text-stone-500">
-                    {[todayList.length > 2 && `+${todayList.length - 2} more`, overdue.length > 0 && `${overdue.length} overdue`]
-                      .filter(Boolean)
-                      .join(" · ")}
-                  </span>
-                )}
-              </>
-            )}
+        <div className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-food">
+          <Link href="/meal-plans" className="mb-1 flex items-center gap-1.5 font-medium text-amber-600">
+            <UtensilsCrossed className="h-4 w-4" aria-hidden /> Food
           </Link>
-
-          <div className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-food">
-            <Link href="/meal-plans" className="mb-1.5 flex items-center gap-1.5 font-medium text-amber-600">
-              <UtensilsCrossed className="h-4 w-4" aria-hidden /> Food
-            </Link>
-            <Link href="/meal-plans" className="block truncate text-xs text-stone-800">
-              {dinnerName ? `Tonight: ${dinnerName}` : "Nothing planned tonight"}
-            </Link>
-            <Link href="/grocery" className="block text-xs text-stone-500">
-              Buy {buyTotal}
-              {topStore ? ` · ${topStore[0]} ${topStore[1]}` : ""}
-            </Link>
-          </div>
-        </div>
-
-        <div className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-plan">
-          <Link href="/plan" className="mb-1.5 flex items-center gap-1.5 font-medium text-violet-600">
-            <CalendarDays className="h-4 w-4" aria-hidden /> Plan · this week
+          <Link href="/meal-plans" className="block truncate text-xs text-stone-800">
+            {dinnerName ? `Tonight: ${dinnerName}` : "Nothing planned tonight"}
           </Link>
-          {planRows.length === 0 ? (
-            <Link href="/plan" className="block text-xs text-stone-500">
-              Nothing scheduled ahead — add an event
-            </Link>
-          ) : (
-            planRows.map((r) => (
-              <Link key={r.key} href={r.href} className="block truncate text-xs text-stone-800">
-                {r.label}
-              </Link>
-            ))
-          )}
+          <Link href="/grocery" className="block text-xs text-stone-500">
+            Buy {buyTotal}
+            {topStore ? ` · ${topStore[0]} ${topStore[1]}` : ""}
+          </Link>
         </div>
-
-        <CaptureBar inboxCount={inboxRes.count ?? 0} />
       </div>
     </div>
   );

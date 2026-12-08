@@ -85,6 +85,9 @@ export default async function PlanPage() {
         <h1 className="flex items-center gap-2 text-xl font-medium text-stone-800">
           <CalendarDays className="h-5 w-5 text-violet-600" aria-hidden /> Plan
         </h1>
+        <Link href="/calendar" className="text-sm text-sky-600">
+          Family calendar →
+        </Link>
       </header>
 
       {failed && (

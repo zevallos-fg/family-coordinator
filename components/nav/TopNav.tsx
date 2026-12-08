@@ -10,6 +10,7 @@ const PRIMARY_NAV = [
   { href: "/baby", label: "Kids" },
   { href: "/care", label: "Care" },
   { href: "/plan", label: "Plan" },
+  { href: "/calendar", label: "Calendar" },
   { href: "/now", label: "Today" },
   { href: "/schedule", label: "Schedule" },
   { href: "/capture", label: "Capture" },
