@@ -93,7 +93,7 @@ export default async function HomePage() {
     supabase.from("kids").select("id, name").eq("family_id", familyId),
     supabase
       .from("email_drafts")
-      .select("id, to_addresses, cc_addresses, subject, body, why, send_from, status, updated_at")
+      .select("id, to_addresses, cc_addresses, subject, body, why, send_from, status, updated_at, approved_at, approver:users!email_drafts_approved_by_user_id_fkey(full_name)")
       .eq("family_id", familyId)
       .in("status", ["draft", "approved"])
       .order("created_at")
@@ -142,7 +142,7 @@ export default async function HomePage() {
       )}
 
       <div className="space-y-2.5">
-        <EmailApprovals drafts={(draftsRes.data ?? []) as EmailDraft[]} />
+        <EmailApprovals drafts={(draftsRes.data ?? []) as EmailDraft[]} timeZone={tz} />
 
         <WhatsNew shareWith={shareWith} />
 

@@ -14,14 +14,18 @@ export type EmailDraft = {
   send_from: string;
   status: string;
   updated_at: string;
+  approved_at: string | null;
+  approver: { full_name: string | null } | null;
 };
 
 /**
  * Emails Claude drafted. Nothing is sent until a person reads it here and
- * confirms twice: Approve, then "Yes, send". Approved ones go out on Claude's
- * next run and are listed until then, with a way to stop them.
+ * confirms twice: Approve, then "Yes, send". The database records who
+ * approved and when (approved_by_user_id, approved_at), and the card shows it.
+ * Approved ones go out on Claude's next run and are listed until then, with a
+ * way to stop them.
  */
-export function EmailApprovals({ drafts }: { drafts: EmailDraft[] }) {
+export function EmailApprovals({ drafts, timeZone }: { drafts: EmailDraft[]; timeZone: string }) {
   if (!drafts.length) return null;
   const waiting = drafts.filter((d) => d.status === "draft").length;
   return (
@@ -30,13 +34,13 @@ export function EmailApprovals({ drafts }: { drafts: EmailDraft[] }) {
         <Mail className="h-4 w-4" aria-hidden /> {waiting ? `Waiting for your OK (${waiting})` : "Approved, sending soon"}
       </span>
       {drafts.map((d) => (
-        <Draft key={d.id} d={d} />
+        <Draft key={d.id} d={d} timeZone={timeZone} />
       ))}
     </section>
   );
 }
 
-function Draft({ d }: { d: EmailDraft }) {
+function Draft({ d, timeZone }: { d: EmailDraft; timeZone: string }) {
   const [confirming, setConfirming] = useState(false);
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -64,7 +68,10 @@ function Draft({ d }: { d: EmailDraft }) {
 
       {d.status === "approved" ? (
         <p className="flex items-center justify-between text-stone-500">
-          <span>Approved; goes out from {from} on Claude&apos;s next run.</span>
+          <span data-testid="email-approved-at">
+            Approved{d.approver?.full_name ? ` by ${d.approver.full_name.split(" ")[0]}` : ""}
+            {d.approved_at ? ` ${approvedWhen(d.approved_at, timeZone)}` : ""}; goes out from {from} on Claude&apos;s next run.
+          </span>
           <button type="button" disabled={pending} onClick={() => run(() => discardEmail(d.id))} className="text-rose-700">
             Stop it
           </button>
@@ -107,4 +114,13 @@ function Draft({ d }: { d: EmailDraft }) {
       {error && <p className="text-rose-700">{error}</p>}
     </div>
   );
+}
+
+/** "today at 5:02 PM" or "Dec 7 at 9:15 AM", in the family's time zone. */
+function approvedWhen(iso: string, timeZone: string): string {
+  const at = new Date(iso);
+  const day = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(d);
+  const time = new Intl.DateTimeFormat("en-US", { timeZone, hour: "numeric", minute: "2-digit" }).format(at);
+  if (day(at) === day(new Date())) return `today at ${time}`;
+  return `${new Intl.DateTimeFormat("en-US", { timeZone, month: "short", day: "numeric" }).format(at)} at ${time}`;
 }

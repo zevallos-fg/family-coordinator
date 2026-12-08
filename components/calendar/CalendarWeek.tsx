@@ -196,6 +196,14 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
   const [weekOf, setWeekOf] = useState(week);
   const [busy, setBusy] = useState(false);
   const [read, setRead] = useState<{ from: string; to: string; covered: string[]; blocks: ReadBlock[] } | null>(null);
+  const [photo, setPhoto] = useState<{ name: string; url: string } | null>(null);
+
+  function pickPhoto(file: File | null) {
+    setPhoto((prev) => {
+      if (prev) URL.revokeObjectURL(prev.url);
+      return file ? { name: file.name, url: URL.createObjectURL(file) } : null;
+    });
+  }
 
   async function onRead(form: HTMLFormElement) {
     setBusy(true);
@@ -230,6 +238,7 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
     }
     toast.success(`Saved ${r.saved} busy ${r.saved === 1 ? "time" : "times"}`);
     setRead(null);
+    pickPhoto(null);
     setOpen(false);
     router.refresh();
   }
@@ -278,12 +287,46 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
             Week it shows (any day in it)
             <input type="date" value={weekOf} onChange={(e) => setWeekOf(e.target.value)} className="mt-0.5 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800" />
           </label>
-          <input type="file" name="image" accept="image/*" required className="block w-full text-xs text-stone-600" data-testid="work-photo-file" />
+          {/* The whole tile is the file picker: a bare "Choose File" link was easy to miss on a phone. */}
+          <label
+            className={`flex min-h-24 cursor-pointer items-center gap-3 rounded-xl border-2 border-dashed p-3 transition active:scale-[0.99] ${
+              photo ? "border-violet-600 bg-violet-600/5" : "border-violet-400 hover:border-violet-600"
+            }`}
+            data-testid="work-photo-pick"
+          >
+            <input
+              type="file"
+              name="image"
+              accept="image/*"
+              className="sr-only"
+              onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)}
+              data-testid="work-photo-file"
+            />
+            {photo ? (
+              // eslint-disable-next-line @next/next/no-img-element -- a local blob preview, not a remote image
+              <img src={photo.url} alt="" className="h-20 w-16 shrink-0 rounded-lg object-cover" />
+            ) : (
+              <span className="flex h-14 w-14 shrink-0 items-center justify-center rounded-full bg-violet-600 text-white">
+                <ImageUp className="h-6 w-6" aria-hidden />
+              </span>
+            )}
+            <span className="min-w-0">
+              <span className="block text-sm text-stone-800">{photo ? "Photo added" : "Add a photo"}</span>
+              <span className="block truncate text-xs text-stone-500">{photo ? "Tap to change it" : "Take one or pick a screenshot"}</span>
+            </span>
+          </label>
           <div className="flex gap-2">
-            <button type="submit" disabled={busy || !person} className="flex-1 rounded-lg bg-violet-600 py-2.5 text-sm text-white disabled:opacity-50" data-testid="work-photo-read">
+            <button type="submit" disabled={busy || !person || !photo} className="flex-1 rounded-lg bg-violet-600 py-2.5 text-sm text-white disabled:opacity-50" data-testid="work-photo-read">
               {busy ? "Reading…" : "Read it"}
             </button>
-            <button type="button" onClick={() => setOpen(false)} className="px-3 text-sm text-stone-500">
+            <button
+              type="button"
+              onClick={() => {
+                pickPhoto(null);
+                setOpen(false);
+              }}
+              className="px-3 text-sm text-stone-500"
+            >
               Cancel
             </button>
           </div>
@@ -315,7 +358,15 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
             <button type="button" onClick={() => void onSave()} disabled={busy} className="flex-1 rounded-lg bg-violet-600 py-2.5 text-sm text-white disabled:opacity-50" data-testid="work-photo-save">
               Save for {adults.find((a) => a.id === person)?.name ?? "them"}
             </button>
-            <button type="button" onClick={() => setRead(null)} className="px-3 text-sm text-stone-500">
+            <button
+              type="button"
+              onClick={() => {
+                // The form remounts with an empty file input, so the old preview must go too.
+                setRead(null);
+                pickPhoto(null);
+              }}
+              className="px-3 text-sm text-stone-500"
+            >
               Redo
             </button>
           </div>
