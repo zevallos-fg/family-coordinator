@@ -29,11 +29,7 @@ type DueRow = { source_id: string; source_table: string; item: string; due_on: s
  */
 export default async function HomePage() {
   const supabase = await createClient();
-  const { familyId } = await requireFamily();
-
-  const { data: fam } = await supabase.from("families").select("timezone").eq("id", familyId).maybeSingle();
-  // supabase-error-ignored: a missing timezone falls back to the family's usual one.
-  const tz = fam?.timezone ?? "America/New_York";
+  const { familyId, timezone: tz } = await requireFamily();
   const todayLocal = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 
   const nowMs = new Date().getTime();

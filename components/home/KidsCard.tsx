@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Baby, Droplet, Milk, Moon, Pill } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { familyBrief } from "@/lib/supabase/family-brief";
 import { lastEventOf, useBabyLane } from "@/components/baby/useBabyLane";
 import { WakeCountdown } from "@/components/baby/WakeCountdown";
 import { formatElapsed, secondsBetween } from "@/lib/baby/format";
@@ -24,7 +24,7 @@ function useNextVisits(familyId: string): Map<string, { label: string; due_on: s
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const { data, error } = await createClient().rpc("fn_family_brief", { p_family_id: familyId });
+      const { data, error } = await familyBrief(familyId);
       if (cancelled || error || !data) return;
       const next = new Map<string, { label: string; due_on: string }>();
       for (const k of ((data as { kids?: unknown[] }).kids ?? []) as Array<{
