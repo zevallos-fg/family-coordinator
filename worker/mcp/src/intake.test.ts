@@ -159,3 +159,24 @@ describe("inbox", () => {
     await expect(HANDLERS.answer_inbox(none.db, "u", "fam", { capture_id: "zz", answer: "x" })).rejects.toBeInstanceOf(ToolError);
   });
 });
+
+describe("email approval", () => {
+  it("draft_email only drafts, and says it isn't sent", async () => {
+    const { db, inserts } = fakeDb();
+    const out = await HANDLERS.draft_email(db, "u", "fam", { to: ["Returns@Coterie.com"], subject: "Return", body: "Hi" });
+    expect(inserts[0]).toMatchObject({ table: "email_drafts", row: { to_addresses: ["returns@coterie.com"], written_by: "claude_chat" } });
+    expect(inserts[0].row.status).toBeUndefined();
+    expect(out).toMatchObject({ sent: false, status: "waiting for approval" });
+    await expect(HANDLERS.draft_email(db, "u", "fam", { to: ["nope"], subject: "x", body: "y" })).rejects.toBeInstanceOf(ToolError);
+  });
+  it("only approved emails can be marked sent", async () => {
+    const ok = fakeDb();
+    await HANDLERS.mark_email_sent(ok.db, "u", "fam", { draft_id: "d1", gmail_message_id: "m1" });
+    expect(ok.updates[0].query).toContain("status=eq.approved");
+    const none = fakeDb({ "email_drafts:update": [] });
+    await expect(HANDLERS.mark_email_sent(none.db, "u", "fam", { draft_id: "d1", gmail_message_id: "m1" })).rejects.toBeInstanceOf(ToolError);
+  });
+  it("the connector offers no way to approve", () => {
+    expect(Object.keys(HANDLERS).filter((k) => /approve/.test(k))).toEqual([]);
+  });
+});

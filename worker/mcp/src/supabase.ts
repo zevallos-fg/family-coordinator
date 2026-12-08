@@ -40,6 +40,10 @@ export class UserClient {
         apikey: this.anonKey,
         Authorization: `Bearer ${this.userJWT}`,
         "Content-Type": "application/json",
+        // Marks every request as coming from Claude. The database refuses to let
+        // a request carrying this approve an email (fn_approve_email_draft):
+        // only a person, in the app, can say yes to sending.
+        "x-family-client": "connector",
         ...(init.headers ?? {}),
       },
     });

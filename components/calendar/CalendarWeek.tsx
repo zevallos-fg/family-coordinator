@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { CalendarCheck, CalendarPlus, ChevronLeft, ChevronRight, ImageUp, TriangleAlert } from "lucide-react";
 import { toast } from "sonner";
 import { readWorkPhoto, saveWorkBlocks, type ReadBlock } from "@/app/(app)/calendar/actions";
+import { shrinkImage } from "@/lib/image/shrink";
 import { addDate, dayItems, eventEnd, workStatus, zonedDate, zonedInstant, type Block, type FamilyEvent, type Import } from "@/lib/calendar/schedule";
 
 type Adult = { id: string; name: string };
@@ -198,18 +199,30 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
 
   async function onRead(form: HTMLFormElement) {
     setBusy(true);
-    const fd = new FormData(form);
-    fd.set("weekOf", weekOf);
-    const r = await readWorkPhoto(fd);
-    setBusy(false);
-    if (!r.ok) toast.error(r.error);
-    else setRead({ from: r.from, to: r.to, covered: r.covered, blocks: r.blocks });
+    try {
+      const fd = new FormData(form);
+      const file = fd.get("image");
+      if (!(file instanceof File) || file.size === 0) throw new Error("Add a photo of the calendar.");
+      fd.set("image", await shrinkImage(file));
+      fd.set("weekOf", weekOf);
+      const r = await readWorkPhoto(fd);
+      if (!r.ok) toast.error(r.error);
+      else setRead({ from: r.from, to: r.to, covered: r.covered, blocks: r.blocks });
+    } catch (e) {
+      // Never leave the button on "Reading…": a failed upload says so.
+      toast.error(e instanceof Error && e.message && !e.message.includes("Server") ? e.message : "That didn't go through. Try again, or use a screenshot.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function onSave() {
     if (!read || !person) return;
     setBusy(true);
-    const r = await saveWorkBlocks({ personId: person, from: read.from, to: read.to, blocks: read.blocks });
+    const r = await saveWorkBlocks({ personId: person, from: read.from, to: read.to, blocks: read.blocks }).catch(() => ({
+      ok: false as const,
+      error: "That didn't save. Nothing was changed.",
+    }));
     setBusy(false);
     if (!r.ok) {
       toast.error(r.error);
@@ -265,7 +278,7 @@ function WorkPhotoImport({ adults, week, timeZone }: { adults: Adult[]; week: st
             Week it shows (any day in it)
             <input type="date" value={weekOf} onChange={(e) => setWeekOf(e.target.value)} className="mt-0.5 w-full rounded-lg border border-stone-200 bg-white px-3 py-2 text-sm text-stone-800" />
           </label>
-          <input type="file" name="image" accept="image/jpeg,image/png,image/webp" required className="block w-full text-xs text-stone-600" data-testid="work-photo-file" />
+          <input type="file" name="image" accept="image/*" required className="block w-full text-xs text-stone-600" data-testid="work-photo-file" />
           <div className="flex gap-2">
             <button type="submit" disabled={busy || !person} className="flex-1 rounded-lg bg-violet-600 py-2.5 text-sm text-white disabled:opacity-50" data-testid="work-photo-read">
               {busy ? "Reading…" : "Read it"}
