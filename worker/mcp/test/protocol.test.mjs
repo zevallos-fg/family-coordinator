@@ -240,14 +240,17 @@ console.log("\n[authorization] a bare token and a Bearer token must behave ident
 
   const bearerValid = await toolsList(`Bearer ${TOKEN}`);
   check("Bearer <valid>: HTTP 200", bearerValid.status === 200, `got ${bearerValid.status} ${JSON.stringify(bearerValid.body?.error)}`);
-  check("Bearer <valid>: 9 tools", (bearerValid.body?.result?.tools ?? []).length === 9,
-    `got ${(bearerValid.body?.result?.tools ?? []).length}`);
+  // The tool count grows with every release (9 when this was written, 51 on
+  // 2026-12-08), so it is not pinned. What matters is that there are tools and
+  // that both framings below get the same list.
+  const bearerCount = (bearerValid.body?.result?.tools ?? []).length;
+  check("Bearer <valid>: tools listed", bearerCount > 0, `got ${bearerCount}`);
 
   const bareValid = await toolsList(TOKEN);
   check("bare <valid>: HTTP 200  [the regression]", bareValid.status === 200,
     `got ${bareValid.status} ${JSON.stringify(bareValid.body?.error)}`);
-  check("bare <valid>: 9 tools  [the regression]", (bareValid.body?.result?.tools ?? []).length === 9,
-    `got ${(bareValid.body?.result?.tools ?? []).length}`);
+  check("bare <valid>: same tools as Bearer  [the regression]", (bareValid.body?.result?.tools ?? []).length === bearerCount,
+    `got ${(bareValid.body?.result?.tools ?? []).length}, Bearer got ${bearerCount}`);
 
   // Framing must not change the outcome — that is the whole property.
   const names = (bearerValid.body?.result?.tools ?? []).map((t) => t.name);
