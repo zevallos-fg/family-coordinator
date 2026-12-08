@@ -180,3 +180,29 @@ describe("email approval", () => {
     expect(Object.keys(HANDLERS).filter((k) => /approve/.test(k))).toEqual([]);
   });
 });
+
+describe("pending transcripts", () => {
+  it("pending_sources asks only for videos with no transcript or a caption-only read, oldest first", async () => {
+    const { db, queries } = fakeDb({
+      shared_sources: [
+        { id: "s1", url: "https://www.instagram.com/reel/a/", platform: "instagram", title: null, extraction_path: "caption", shared_at: "2026-12-08T15:00:00Z", users: { full_name: "Yenny Marino" } },
+      ],
+    });
+    const out = (await HANDLERS.pending_sources(db, "u", "fam", {})) as { count: number; pending: Array<Record<string, unknown>> };
+    expect(queries[0]).toContain("platform=in.(instagram,tiktok,youtube)");
+    expect(queries[0]).toContain("or=(transcript.is.null,extraction_path.eq.caption)");
+    expect(queries[0]).toContain("order=shared_at.asc");
+    expect(out).toMatchObject({ count: 1, pending: [{ source_id: "s1", read_so_far: "caption", shared_by: "Yenny Marino" }] });
+  });
+  it("a re-save with Whisper and on-screen text fills the transcript and moves the path off caption", async () => {
+    const { db, updates, inserts } = fakeDb({
+      shared_sources: [{ id: "s1", title: "Snack ideas", caption: "3 snacks", transcript: null, extraction_path: "caption", credits_spent: 0 }],
+    });
+    const transcript = "Hoy les traigo tres snacks...\n\nOn screen: 1) yogurt bark 2) mini muffins 3) fruit kabobs";
+    const out = await HANDLERS.save_source(db, "u", "fam", { url: "https://www.instagram.com/reel/a/?igsh=x", transcript, extraction_path: "whisper", caption: "different" });
+    expect(inserts).toHaveLength(0);
+    expect(updates[0].patch).toMatchObject({ transcript, extraction_path: "whisper" });
+    expect(updates[0].patch.caption).toBeUndefined();
+    expect(out).toMatchObject({ repeat: true, filled_in: expect.arrayContaining(["transcript", "extraction_path"]) });
+  });
+});
