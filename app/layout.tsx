@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import { Toaster } from "sonner";
 import { PostHogProvider } from "@/components/providers/posthog-provider";
+import { RegisterServiceWorker } from "@/components/providers/RegisterServiceWorker";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -54,6 +55,7 @@ export default function RootLayout({
           {children}
         </PostHogProvider>
         <Toaster position="top-right" theme="dark" richColors />
+        <RegisterServiceWorker />
       </body>
     </html>
   );

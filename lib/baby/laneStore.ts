@@ -139,7 +139,65 @@ export function subscribe(familyId: string, fn: () => void): () => void {
     listeners.set(familyId, set);
   }
   set.add(fn);
-  return () => set!.delete(fn);
+  startLive(familyId);
+  return () => {
+    set!.delete(fn);
+    if (set!.size === 0) stopLiveSoon(familyId);
+  };
+}
+
+/**
+ * Live updates: while any screen shows the lane, the phone listens for changes
+ * to this family's baby log (Supabase Realtime, which applies the table's read
+ * policy to each listener). Any change, from the other parent's phone or from
+ * Claude, triggers one re-read; bursts are folded into one.
+ */
+type Live = { channel: { unsubscribe: () => unknown } | null; stopTimer: ReturnType<typeof setTimeout> | null; debounce: ReturnType<typeof setTimeout> | null };
+const live = new Map<string, Live>();
+
+function startLive(familyId: string) {
+  if (typeof window === "undefined") return;
+  const cur = live.get(familyId);
+  if (cur) {
+    if (cur.stopTimer) clearTimeout(cur.stopTimer);
+    cur.stopTimer = null;
+    return;
+  }
+  const state: Live = { channel: null, stopTimer: null, debounce: null };
+  live.set(familyId, state);
+  try {
+    const supabase = createClient() as unknown as {
+      channel?: (name: string) => {
+        on: (type: string, filter: Record<string, string>, cb: () => void) => { subscribe: () => { unsubscribe: () => unknown } };
+      };
+    };
+    if (typeof supabase.channel !== "function") return;
+    state.channel = supabase
+      .channel(`baby-lane-${familyId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "baby_events", filter: `family_id=eq.${familyId}` }, () => {
+        if (state.debounce) clearTimeout(state.debounce);
+        state.debounce = setTimeout(() => void refresh(familyId), 400);
+      })
+      .subscribe();
+  } catch {
+    // No live updates; the lane still re-reads on every visit and on return to the app.
+  }
+}
+
+function stopLiveSoon(familyId: string) {
+  const state = live.get(familyId);
+  if (!state) return;
+  // Moving between baby screens unsubscribes and resubscribes within a moment;
+  // waiting a few seconds keeps one connection instead of churning it.
+  state.stopTimer = setTimeout(() => {
+    try {
+      void state.channel?.unsubscribe();
+    } catch {
+      // Already closed.
+    }
+    if (state.debounce) clearTimeout(state.debounce);
+    live.delete(familyId);
+  }, 5000);
 }
 
 export function getSnapshot(familyId: string): LaneSnapshot {
@@ -271,4 +329,5 @@ export function openRowFor(familyId: string, type: string, kidId: string | null)
 export function __resetForTests() {
   entries.clear();
   listeners.clear();
+  live.clear();
 }
