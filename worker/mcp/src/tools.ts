@@ -24,6 +24,7 @@ import {
 // Shared with the app so an event booked in chat starts with exactly the same
 // sourced checklist as one added on the Plan screen.
 import { starterItems } from "../../../lib/plan/events";
+import { addDate, eventEnd, workStatus, zonedDate, zonedInstant, type Block, type FamilyEvent, type Import } from "../../../lib/calendar/schedule";
 import type { EventKind } from "../../../lib/plan/templates";
 // The same published thresholds and warning signs the app shows on /care.
 import { BP_ACTION, bpBand, checkInWarnings, parseBp, type CheckIn } from "../../../lib/care/rules";
@@ -586,6 +587,7 @@ export const TOOL_DEFINITIONS = [
         title: { type: "string", description: "e.g. '1-month checkup', 'Parent-teacher meeting'" },
         kind: { type: "string", enum: ["medical", "school", "activity", "family", "other"] },
         starts_at: { type: "string", description: "ISO-8601 with offset." },
+        ends_at: { type: "string", description: "Optional end, ISO-8601 with offset. Without it the event counts as an hour." },
         location: { type: "string" },
         with: { type: "string", description: "Doctor, clinic or teacher." },
         notes: { type: "string" },
@@ -623,6 +625,59 @@ export const TOOL_DEFINITIONS = [
         kid: { type: "string", description: "Optional: only this child's events." },
         include_past: { type: "boolean", description: "Also include the last 60 days." },
       },
+    },
+  },
+  {
+    name: "family_schedule",
+    description:
+      "The family calendar for a stretch of days: booked kids'/family events, events synced from their personal " +
+      "Google calendars, and each parent's work time (busy-only). For every family event it says, per parent, " +
+      "whether their work calendar already holds it, clashes with a meeting, or doesn't have it yet ('add_to_work'). " +
+      "Use it for 'what's our week', 'do we clash', 'what do I need to put on my work calendar'. Kid events are " +
+      "added to the work calendar by hand: give the person the event and its link, never invent a work meeting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "Optional YYYY-MM-DD; default today in the family's zone." },
+        days: { type: "integer", description: "Optional, 1-31; default 7." },
+      },
+    },
+  },
+  {
+    name: "add_schedule_blocks",
+    description:
+      "Store one person's outside calendar for a date range, replacing what was stored for that person, source and " +
+      "range. source 'google': events read from their personal Google calendar (via the Google Calendar connector " +
+      "or the phone's calendar); label and calendar name are kept. source 'work_photo': times read from a photo or " +
+      "screenshot of a WORK calendar; busy only, titles are dropped and never stored. source 'manual': typed in. " +
+      "from/to are ISO-8601 with offset and must cover every block (use whole days: midnight to midnight). " +
+      "Days in the range with no blocks are recorded as read and empty. To sync Google: read both parents' " +
+      "calendars for the range, then call this once per person.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        person: { type: "string", description: "First or full name, e.g. 'Yenny'." },
+        source: { type: "string", enum: ["google", "work_photo", "manual"] },
+        from: { type: "string", description: "Range start, ISO-8601 with offset." },
+        to: { type: "string", description: "Range end, ISO-8601 with offset. At most 62 days after from." },
+        blocks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              starts_at: { type: "string" },
+              ends_at: { type: "string" },
+              all_day: { type: "boolean" },
+              kind: { type: "string", enum: ["busy", "family_hold", "event"], description: "work_photo: busy or family_hold. google: event." },
+              label: { type: "string", description: "google/manual only." },
+              calendar: { type: "string", description: "google only: which calendar, e.g. 'Family'." },
+              external_id: { type: "string", description: "google only: the event id, so a re-sync doesn't duplicate." },
+            },
+            required: ["starts_at", "ends_at"],
+          },
+        },
+      },
+      required: ["person", "source", "from", "to", "blocks"],
     },
   },
   {
@@ -1358,12 +1413,15 @@ export const HANDLERS: Record<string, Handler> = {
     const kid = kidName ? await resolveKid(db, familyId, kidName) : null;
     const kind = oneOf(args, "kind", ["medical", "school", "activity", "family", "other"]) as EventKind;
     const startsAt = requiredTimestamp(args, "starts_at");
+    const endsAt = optionalTimestamp(args, "ends_at");
+    if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) throw new ToolError("ends_at must be after starts_at");
     const event = await db.insert<{ id: string }>("family_events", {
       family_id: familyId,
       kid_id: kid?.id ?? null,
       kind,
       title: str(args, "title"),
       starts_at: startsAt,
+      ends_at: endsAt,
       location: str(args, "location", false) || null,
       with_whom: str(args, "with", false) || null,
       notes: str(args, "notes", false) || null,
@@ -1410,6 +1468,61 @@ export const HANDLERS: Record<string, Handler> = {
         (kid ? `&kid_id=eq.${kid.id}` : "") +
         `&order=starts_at.asc&limit=20`
     );
+  },
+  async family_schedule(db, _userId, familyId, args) {
+    const fam = await db.select<{ timezone: string | null }>("families", `select=timezone&id=eq.${familyId}`);
+    const tz = fam[0]?.timezone ?? "America/New_York";
+    const fromDate = str(args, "from", false) || zonedDate(Date.now(), tz);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw new ToolError("from must be YYYY-MM-DD");
+    const days = args.days === undefined ? 7 : Number(args.days);
+    if (!Number.isInteger(days) || days < 1 || days > 31) throw new ToolError("days must be a whole number from 1 to 31");
+    const fromMs = zonedInstant(fromDate, "00:00", tz);
+    const toMs = zonedInstant(addDate(fromDate, days), "00:00", tz);
+    const from = encodeURIComponent(new Date(fromMs).toISOString());
+    const to = encodeURIComponent(new Date(toMs).toISOString());
+    const [members, kids, events, blocks, imports] = await Promise.all([
+      db.select<{ user_id: string; users: { full_name: string | null } | null }>("family_members", `select=user_id,users(full_name)&family_id=eq.${familyId}`),
+      db.select<{ id: string; name: string }>("kids", `select=id,name&family_id=eq.${familyId}`),
+      db.select<FamilyEvent>(
+        "family_events",
+        `select=id,title,kind,starts_at,ends_at,kid_id,location,status&family_id=eq.${familyId}&status=neq.cancelled` +
+          `&starts_at=gte.${from}&starts_at=lt.${to}&order=starts_at.asc&limit=200`
+      ),
+      db.select<Block>(
+        "schedule_blocks",
+        `select=id,person_user_id,source,kind,starts_at,ends_at,all_day,label,calendar&family_id=eq.${familyId}` +
+          `&starts_at=lt.${to}&ends_at=gt.${from}&order=starts_at.asc&limit=1000`
+      ),
+      db.select<Import & { imported_at: string }>(
+        "schedule_imports",
+        `select=person_user_id,source,range_from,range_to,imported_at&family_id=eq.${familyId}&order=imported_at.desc&limit=200`
+      ),
+    ]);
+    return familyScheduleView({ tz, fromMs, toMs, members, kids, events, blocks, imports });
+  },
+  async add_schedule_blocks(db, _userId, familyId, args) {
+    const person = await resolvePerson(db, str(args, "person"));
+    const source = oneOf(args, "source", ["google", "work_photo", "manual"]);
+    const from = requiredTimestamp(args, "from");
+    const to = requiredTimestamp(args, "to");
+    const blocks = scheduleBlocksInput(args.blocks, source, from, to, person.id);
+    const saved = await db.rpc<number>("fn_replace_schedule_blocks", {
+      p_family_id: familyId,
+      p_person: person.id,
+      p_source: source,
+      p_from: from,
+      p_to: to,
+      p_blocks: blocks,
+      p_written_by: WRITTEN_BY,
+    });
+    return {
+      recorded: "schedule_blocks",
+      person: person.name,
+      source,
+      saved,
+      note: source === "work_photo" ? "Busy times only; no titles were stored." : undefined,
+      link: "https://family-coordinator.vercel.app/calendar",
+    };
   },
   async care_status(db, _userId, familyId, args) {
     const person = await resolvePerson(db, str(args, "person"));
@@ -1631,6 +1744,105 @@ type DoneCandidate = { id: string; kind: DoneKind; item: string; due_on: string 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATCH_STOPWORDS = new Set(["the", "a", "an", "to", "of", "and", "is", "it", "done"]);
+
+/** Validate blocks for add_schedule_blocks. Work-photo blocks lose any title before they leave here. */
+export function scheduleBlocksInput(raw: unknown, source: string, from: string, to: string, personId: string): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) throw new ToolError("blocks must be an array (it can be empty: an empty range)");
+  if (raw.length > 400) throw new ToolError("at most 400 blocks per call; split the range");
+  const fromMs = Date.parse(from);
+  const toMs = Date.parse(to);
+  if (!(toMs > fromMs)) throw new ToolError("to must be after from");
+  if (toMs - fromMs > 62 * 86_400_000) throw new ToolError("the range can be at most 62 days");
+  // A shared Google calendar shows the same event to both parents, and a
+  // recurring series can repeat an id: key each copy by person and start.
+  const seen = new Set<string>();
+  return raw.map((b, i) => {
+    if (!b || typeof b !== "object") throw new ToolError(`block ${i + 1} must be an object`);
+    const r = b as Record<string, unknown>;
+    const s = typeof r.starts_at === "string" ? Date.parse(r.starts_at) : NaN;
+    const e = typeof r.ends_at === "string" ? Date.parse(r.ends_at) : NaN;
+    if (Number.isNaN(s) || Number.isNaN(e)) throw new ToolError(`block ${i + 1}: starts_at and ends_at must be ISO-8601`);
+    if (e <= s) throw new ToolError(`block ${i + 1}: ends before it starts`);
+    if (s < fromMs || s >= toMs) throw new ToolError(`block ${i + 1} starts outside from..to; widen the range`);
+    const kind = (r.kind as string | undefined) ?? (source === "google" ? "event" : "busy");
+    const allowed = source === "work_photo" ? ["busy", "family_hold"] : ["busy", "family_hold", "event"];
+    if (!allowed.includes(kind)) throw new ToolError(`block ${i + 1}: kind must be one of ${allowed.join(", ")}`);
+    const text = (k: string, max: number) => (typeof r[k] === "string" && (r[k] as string).trim() ? (r[k] as string).trim().slice(0, max) : null);
+    const work = source === "work_photo";
+    return {
+      starts_at: new Date(s).toISOString(),
+      ends_at: new Date(e).toISOString(),
+      all_day: r.all_day === true,
+      kind,
+      label: work ? null : text("label", 200),
+      calendar: work ? null : text("calendar", 80),
+      external_id: (() => {
+        const id = source === "google" ? text("external_id", 300) : null;
+        if (!id) return null;
+        let key = `${personId}:${id}`;
+        if (seen.has(key)) key = `${key}@${new Date(s).toISOString()}`;
+        seen.add(key);
+        return key;
+      })(),
+    };
+  });
+}
+
+/** What family_schedule returns: per day, events with per-parent work status, plus outside calendars. */
+export function familyScheduleView(input: {
+  tz: string;
+  fromMs: number;
+  toMs: number;
+  members: Array<{ user_id: string; users: { full_name: string | null } | null }>;
+  kids: Array<{ id: string; name: string }>;
+  events: FamilyEvent[];
+  blocks: Block[];
+  imports: Array<Import & { imported_at?: string }>;
+}) {
+  const { tz, fromMs, toMs, members, kids, events, blocks, imports } = input;
+  const time = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+  const adults = members.map((m) => ({ id: m.user_id, name: (m.users?.full_name ?? "Someone").split(" ")[0] }));
+  const kidName = (id: string | null) => kids.find((k) => k.id === id)?.name ?? null;
+  const byDay = new Map<string, { date: string; family_events: unknown[]; google: unknown[]; work_busy: Record<string, string[]> }>();
+  const day = (ms: number) => {
+    const d = zonedDate(ms, tz);
+    if (!byDay.has(d)) byDay.set(d, { date: d, family_events: [], google: [], work_busy: {} });
+    return byDay.get(d)!;
+  };
+  const toWork: Array<{ person: string; event: string; when: string; ics: string }> = [];
+  for (const e of events) {
+    const s = Date.parse(e.starts_at);
+    const work = Object.fromEntries(adults.map((a) => [a.name, workStatus(e, a.id, blocks, imports)]));
+    const label = `${kidName(e.kid_id) ? `${kidName(e.kid_id)}: ` : ""}${e.title}`;
+    day(s).family_events.push({ id: e.id, title: label, kind: e.kind, from: time(s), to: time(eventEnd(e)), location: e.location, work });
+    for (const a of adults) {
+      if (work[a.name] === "open") toWork.push({ person: a.name, event: label, when: `${zonedDate(s, tz)} ${time(s)}`, ics: `https://family-coordinator.vercel.app/api/calendar/event/${e.id}` });
+    }
+  }
+  for (const b of blocks) {
+    const s = Math.max(Date.parse(b.starts_at), fromMs);
+    if (s >= toMs) continue;
+    const who = adults.find((a) => a.id === b.person_user_id)?.name ?? "Family";
+    if (b.source === "work_photo") {
+      const d = day(s);
+      (d.work_busy[who] ??= []).push(b.all_day ? "all day" : `${time(Date.parse(b.starts_at))}–${time(Date.parse(b.ends_at))}${b.kind === "family_hold" ? " (held for family)" : ""}`);
+    } else {
+      day(s).google.push({ who, title: b.label ?? "Busy", calendar: b.calendar, when: b.all_day ? "all day" : `${time(Date.parse(b.starts_at))}–${time(Date.parse(b.ends_at))}` });
+    }
+  }
+  const lastSynced = (source: string) =>
+    Object.fromEntries(
+      adults.map((a) => [a.name, imports.filter((i) => i.source === source && i.person_user_id === a.id).map((i) => i.imported_at ?? i.range_to).sort().pop() ?? null])
+    );
+  return {
+    time_zone: tz,
+    days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    add_to_work_calendar: toWork,
+    work_calendar_read: lastSynced("work_photo"),
+    google_synced: lastSynced("google"),
+    note: "work: held = already on their work calendar · clash = a work meeting overlaps · open = not on it yet · unknown = that day of their work calendar hasn't been read",
+  };
+}
 
 export function normalizeItem(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

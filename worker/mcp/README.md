@@ -85,6 +85,8 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 | `add_event` | `family_events` + its starter checklist in `event_items` (same templates as the app: `lib/plan/templates.ts`) |
 | `add_event_item` | `event_items` (question, bring, prep or decision; https sources only) |
 | `list_events` | reads `family_events` with their checklists |
+| `family_schedule` | reads `family_events`, `schedule_blocks`, `schedule_imports`: per-day events with each parent's work status (held / clash / open / unknown) and what still needs adding to a work calendar |
+| `add_schedule_blocks` | `fn_replace_schedule_blocks`: replaces one person's google / work_photo / manual blocks for a range; work_photo titles are dropped here and refused by the database |
 | `care_status` | reads `care_profiles`, `care_logs`, `v_care_medication_status` — a grown-up's recovery picture with the published BP actions and matched warning signs (`lib/care/rules.ts`) |
 | `log_bp` | `care_logs` (bp); returns the Preeclampsia Foundation action for the reading |
 | `add_care_medication` | `care_medications` (dose as on the label; never computed) |

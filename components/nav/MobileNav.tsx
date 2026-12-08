@@ -51,6 +51,7 @@ export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ hr
     title: "Plan",
     tone: "text-violet-600",
     items: [
+      { href: "/calendar", label: "Family calendar" },
       { href: "/plan", label: "Events & prep" },
       { href: "/schedule", label: "Schedule" },
       { href: "/trips", label: "Trips" },

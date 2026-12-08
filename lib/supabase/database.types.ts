@@ -3201,6 +3201,125 @@ export type Database = {
           },
         ]
       }
+      schedule_blocks: {
+        Row: {
+          all_day: boolean
+          calendar: string | null
+          created_at: string
+          created_by: string | null
+          ends_at: string
+          external_id: string | null
+          family_id: string
+          id: string
+          kind: string
+          label: string | null
+          person_user_id: string | null
+          source: string
+          starts_at: string
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          all_day?: boolean
+          calendar?: string | null
+          created_at?: string
+          created_by?: string | null
+          ends_at: string
+          external_id?: string | null
+          family_id: string
+          id?: string
+          kind?: string
+          label?: string | null
+          person_user_id?: string | null
+          source: string
+          starts_at: string
+          written_by?: string
+        }
+        Update: {
+          all_day?: boolean
+          calendar?: string | null
+          created_at?: string
+          created_by?: string | null
+          ends_at?: string
+          external_id?: string | null
+          family_id?: string
+          id?: string
+          kind?: string
+          label?: string | null
+          person_user_id?: string | null
+          source?: string
+          starts_at?: string
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_blocks_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_blocks_person_user_id_fkey"
+            columns: ["person_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_imports: {
+        Row: {
+          blocks: number
+          created_by: string | null
+          family_id: string
+          id: string
+          imported_at: string
+          person_user_id: string | null
+          range_from: string
+          range_to: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocks?: number
+          created_by?: string | null
+          family_id: string
+          id?: string
+          imported_at?: string
+          person_user_id?: string | null
+          range_from: string
+          range_to: string
+          source: string
+        }
+        Update: {
+          blocks?: number
+          created_by?: string | null
+          family_id?: string
+          id?: string
+          imported_at?: string
+          person_user_id?: string | null
+          range_from?: string
+          range_to?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_imports_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_imports_person_user_id_fkey"
+            columns: ["person_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       seasonal_checklists: {
         Row: {
           completed_at: string | null
@@ -4266,6 +4385,18 @@ export type Database = {
           p_usage_id: string
         }
         Returns: undefined
+      }
+      fn_replace_schedule_blocks: {
+        Args: {
+          p_blocks: Json
+          p_family_id: string
+          p_from: string
+          p_person: string
+          p_source: string
+          p_to: string
+          p_written_by?: string
+        }
+        Returns: number
       }
       fn_soft_delete: {
         Args: { p_row_id: string; p_table: string }
