@@ -145,6 +145,7 @@ export type Database = {
       }
       baby_events: {
         Row: {
+          client_ref: string | null
           created_at: string
           ended_at: string | null
           event_type: string
@@ -159,6 +160,7 @@ export type Database = {
           written_by: string
         }
         Insert: {
+          client_ref?: string | null
           created_at?: string
           ended_at?: string | null
           event_type: string
@@ -173,6 +175,7 @@ export type Database = {
           written_by?: string
         }
         Update: {
+          client_ref?: string | null
           created_at?: string
           ended_at?: string | null
           event_type?: string
@@ -4540,6 +4543,7 @@ export type Database = {
       fn_baby_log: {
         Args: {
           p_at?: string
+          p_client_ref?: string
           p_event_type: string
           p_family_id: string
           p_kid_id?: string
@@ -4551,6 +4555,7 @@ export type Database = {
       fn_baby_toggle: {
         Args: {
           p_at?: string
+          p_client_ref?: string
           p_event_type: string
           p_family_id: string
           p_kid_id?: string

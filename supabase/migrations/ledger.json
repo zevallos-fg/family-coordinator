@@ -52,6 +52,10 @@
     {
       "version": "20261208200000",
       "name": "email_approval"
+    },
+    {
+      "version": "20261208230000",
+      "name": "baby_offline_realtime"
     }
   ]
 }

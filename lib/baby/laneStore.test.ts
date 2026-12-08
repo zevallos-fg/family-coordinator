@@ -25,6 +25,7 @@ const store = await import("./laneStore");
 function row(id: string, over: Partial<BabyEvent> = {}): BabyEvent {
   return {
     id,
+    client_ref: null,
     family_id: "f1",
     kid_id: "k1",
     event_type: "sleep",
