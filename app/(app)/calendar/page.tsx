@@ -6,6 +6,12 @@ import { addDate, zonedInstant } from "@/lib/calendar/schedule";
 import { CalendarWeek } from "@/components/calendar/CalendarWeek";
 
 export const dynamic = "force-dynamic";
+// Server Actions take their time limit from the page. Reading a work-calendar
+// photo is a vision call that runs past the default limit: on 2026-12-08 the
+// function was cut off mid-read (the call started, and neither a result nor a
+// failure was ever recorded). 60 s is the most a Hobby function without fluid
+// compute may run.
+export const maxDuration = 60;
 
 /**
  * /calendar — the family's week: kids' and family events, each parent's work
