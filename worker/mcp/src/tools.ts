@@ -708,6 +708,15 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "pending_sources",
+    description:
+      "Shared videos (Instagram, TikTok, YouTube) saved without a transcript — usually because the computer's browser " +
+      "wasn't reachable, so only the caption was read. Oldest first. Fill each one (Whisper plus any on-screen text) and " +
+      "call save_source again with the same url and extraction_path 'whisper'; it fills in only what was missing. A video " +
+      "with no speech: save transcript 'On screen: …' or '(no speech)' so it stops showing here. Read only.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", description: "Default 20, max 50." } } },
+  },
+  {
     name: "save_recipe",
     description:
       "Save a recipe to the family's recipes (it then shows on the Meals screen and in recall). Take it from the recipe " +
@@ -1719,7 +1728,9 @@ export const HANDLERS: Record<string, Handler> = {
       for (const k of ["title", "author", "caption", "transcript", "language", "duration_s", "weak_points"] as const) {
         if (fields[k] !== undefined && (prior[k] === null || prior[k] === undefined)) patch[k] = fields[k];
       }
-      if (fields.transcript && !prior.transcript && fields.extraction_path) patch.extraction_path = fields.extraction_path;
+      if (fields.extraction_path && ((fields.transcript && !prior.transcript) || !prior.extraction_path)) {
+        patch.extraction_path = fields.extraction_path;
+      }
       if (fields.credits_spent) patch.credits_spent = Number(prior.credits_spent ?? 0) + Number(fields.credits_spent);
       if (Object.keys(patch).length) {
         patch.updated_at = new Date().toISOString();
@@ -1742,6 +1753,34 @@ export const HANDLERS: Record<string, Handler> = {
       written_by: WRITTEN_BY,
     });
     return { recorded: "source", source_id: row.id, repeat: false, credits_used_total: await creditsUsed(db, familyId) };
+  },
+  async pending_sources(db, _userId, familyId, args) {
+    const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20) || 20));
+    const rows = await db.select<{
+      id: string;
+      url: string;
+      platform: string;
+      title: string | null;
+      extraction_path: string | null;
+      shared_at: string;
+      users: { full_name: string | null } | null;
+    }>(
+      "shared_sources",
+      `select=id,url,platform,title,extraction_path,shared_at,users:shared_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&platform=in.(${VIDEO_PLATFORMS.join(",")})` +
+        `&or=(transcript.is.null,extraction_path.eq.caption)&order=shared_at.asc&limit=${limit}`
+    );
+    return {
+      pending: rows.map((r) => ({
+        source_id: r.id,
+        url: r.url,
+        title: r.title,
+        read_so_far: r.extraction_path ?? "nothing",
+        saved_at: r.shared_at,
+        shared_by: r.users?.full_name ?? null,
+      })),
+      count: rows.length,
+    };
   },
   async save_recipe(db, userId, familyId, args) {
     const title = str(args, "title");
@@ -2237,6 +2276,7 @@ export function familyScheduleView(input: {
 }
 
 const EMAIL_RE = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
+const VIDEO_PLATFORMS = ["instagram", "tiktok", "youtube"];
 const IDEA_KINDS = ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"];
 const MOMENT_AREAS = ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"];
 const TRACKING = /^(utm_|igsh|igshid|hvrq|fbclid|gclid|si$|feature$|ref$|ref_src$)/i;

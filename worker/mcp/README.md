@@ -86,6 +86,7 @@ the connector's user. No DELETE, no SQL passthrough, no schema access.
 | `add_event_item` | `event_items` (question, bring, prep or decision; https sources only) |
 | `list_events` | reads `family_events` with their checklists |
 | `save_source` | `shared_sources`: one row per shared link (caption, transcript, how it was read, credits). A re-share fills gaps instead of duplicating |
+| `pending_sources` | read-only: shared videos whose transcript is missing (`transcript` null or `extraction_path` = caption), oldest first |
 | `save_recipe` | `recipes` (+ `source_id`); returns the existing recipe on a title/link match |
 | `save_idea` / `update_idea` / `list_ideas` | `ideas`: trips, activities, places, gifts, parenting approaches; `planned_event_id` when booked |
 | `log_kid_moment` | `kid_milestones` with `kind` moment / milestone / insight, `logged_at` = when it happened |
