@@ -1,4 +1,14 @@
-import { UserClient } from "./supabase";
+import { SupabaseError, UserClient } from "./supabase";
+// Money as integer cents, parsed without float error; debt-name matching.
+import {
+  MoneyError,
+  aprPercentToBps,
+  dollarsToCents,
+  formatBps,
+  formatCents,
+  isCalendarDate,
+  matchDebts,
+} from "./finance";
 import { BuildError, bottleFeed, breastFeed, citations, diaper, growth } from "./baby";
 import { SLEEP_LOCATIONS } from "../../../lib/baby/locations";
 import { spanProblem, startProblem } from "../../../lib/baby/plausible";
@@ -348,6 +358,62 @@ export const TOOL_DEFINITIONS = [
         },
       },
       required: ["done_at"],
+    },
+  },
+  {
+    name: "finance_brief",
+    description:
+      "The household's money picture in one read: total debt now and its change vs last month, " +
+      "the top 3 debts to pay off (highest APR first), bills due in the next 14 days with paid/unpaid, " +
+      "this month's spending vs limit per budget group, and check flags (stale bank feeds, unmatched " +
+      "pension pass-through transfers). Call this before answering any question about debt, bills or " +
+      "the budget. Every number is computed by the database; report them as given, do not recompute them.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "log_debt_balance",
+    description:
+      "Record a debt's balance on a date (a manual snapshot), e.g. from a statement. Name the debt " +
+      "as the family calls it; if it matches no debt or more than one, nothing is saved and the " +
+      "candidates are returned — ask which. Optionally update the debt's APR at the same time.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        debt: { type: "string", description: "The debt's name, e.g. 'Cap One-Venture' or 'LendingClub'." },
+        balance: {
+          type: "number",
+          description: "The balance owed, in dollars, e.g. 4210.37. 0 when paid off. Never negative.",
+        },
+        as_of: {
+          type: "string",
+          description:
+            "YYYY-MM-DD. The date the balance is as of (the statement date, or the day they looked). " +
+            "Required; ask if the user did not say. Never assume today.",
+        },
+        apr_percent: { type: "number", description: "Optional. The APR in percent, e.g. 24.99. Updates the debt." },
+      },
+      required: ["debt", "balance", "as_of"],
+    },
+  },
+  {
+    name: "add_bill",
+    description:
+      "Add a recurring bill (a monthly obligation with a due day) so it shows in bills due. " +
+      "If an active bill with the same name exists, nothing is added and it is returned.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string", description: "e.g. 'FPL', 'Rent', 'Cap One-Venture minimum'." },
+        owner_label: { type: "string", description: "Whose bill it is, e.g. 'Fernando' or 'Yenny'." },
+        due_day: { type: "integer", minimum: 1, maximum: 31, description: "Day of the month it is due, 1-31." },
+        amount: { type: "number", description: "Optional. Expected amount in dollars. Omit when it varies." },
+        autopay: { type: "boolean", description: "True when it is paid automatically. Default false." },
+        match_text: {
+          type: "string",
+          description: "Optional. Text that identifies the payment in bank transactions, e.g. 'FPL DIRECT'.",
+        },
+      },
+      required: ["name", "owner_label", "due_day"],
     },
   },
   {
@@ -1241,6 +1307,261 @@ export const HANDLERS: Record<string, Handler> = {
       source: "chat",
     });
     return { done: "decision", id: original.id, item: original.decision, closed_by: row.id };
+  },
+
+  // The finance module's read side. Every figure comes from a security_invoker
+  // view (docs/finance/CONTRACT.md), so RLS binds it to this user's family and
+  // the arithmetic lives in one place: the database. This handler only selects,
+  // formats cents as dollars, and labels.
+  async finance_brief(db, _userId, familyId) {
+    const tz = await familyTz(db, familyId);
+    const today = localDate(Date.now(), tz);
+    const month = `${today.slice(0, 7)}-01`;
+    const fam = `family_id=eq.${familyId}`;
+
+    const [summary, payoff, bills, groups, stale, unmatched] = await Promise.all([
+      db.select<{
+        as_of_month: string;
+        total_balance_cents: number | null;
+        prev_total_balance_cents: number | null;
+        change_cents: number | null;
+        interest_cents: number | null;
+        late_fee_cents: number | null;
+      }>(
+        "v_fin_debt_summary",
+        `select=as_of_month,total_balance_cents,prev_total_balance_cents,change_cents,interest_cents,late_fee_cents` +
+          `&${fam}&as_of_month=lte.${month}&order=as_of_month.desc&limit=1`
+      ),
+      db.select<{ name: string; apr_bps: number | null; balance_cents: number | null; min_payment_cents: number | null; rank: number }>(
+        "v_fin_payoff_order",
+        `select=name,apr_bps,balance_cents,min_payment_cents,rank&${fam}&order=rank.asc&limit=3`
+      ),
+      db.select<{ name: string; owner_label: string; due_on: string; amount_cents: number | null; autopay: boolean; paid: boolean }>(
+        "v_fin_bills_due",
+        `select=name,owner_label,due_on,amount_cents,autopay,paid&${fam}&order=due_on.asc,name.asc`
+      ),
+      db.select<{ group_key: string; label: string; is_household: boolean; spent_cents: number | null; limit_cents: number | null }>(
+        "v_fin_monthly_by_group",
+        `select=group_key,label,is_household,spent_cents,limit_cents&${fam}&month=eq.${month}&order=label.asc`
+      ),
+      db.select<{ name: string; owner_label: string; institution_name: string | null; last_txn_on: string | null; last_synced_at: string | null }>(
+        "v_fin_account_coverage",
+        `select=name,owner_label,institution_name,last_txn_on,last_synced_at&${fam}&is_stale=is.true&order=name.asc`
+      ),
+      db.select<{ txn_id: string }>("v_fin_pass_through_unmatched", `select=txn_id&${fam}`),
+    ]);
+
+    const s = summary[0];
+    const debt = s
+      ? {
+          as_of_month: s.as_of_month,
+          total: money(s.total_balance_cents),
+          last_month: money(s.prev_total_balance_cents),
+          change_vs_last_month: money(s.change_cents, { signed: true }),
+          direction:
+            s.change_cents === null || s.change_cents === undefined
+              ? "no previous month to compare"
+              : Number(s.change_cents) < 0
+                ? "falling"
+                : Number(s.change_cents) > 0
+                  ? "rising"
+                  : "flat",
+          interest_in_month: money(s.interest_cents),
+          late_fees_in_month: money(s.late_fee_cents),
+          note:
+            s.as_of_month.slice(0, 10) < month
+              ? `No balances logged for this month yet; these are as of ${s.as_of_month.slice(0, 7)}.`
+              : undefined,
+        }
+      : { note: "No debt balances logged yet. Add debts and log a balance for each to see the total." };
+
+    const spendRow = (g: (typeof groups)[number]) => ({
+      group: g.label,
+      spent: money(g.spent_cents) ?? "$0.00",
+      limit: money(g.limit_cents) ?? "no limit set",
+      over_limit:
+        g.limit_cents === null || g.limit_cents === undefined ? null : Number(g.spent_cents ?? 0) > Number(g.limit_cents),
+    });
+
+    return {
+      today,
+      debt,
+      payoff_order: payoff.length
+        ? payoff.map((p) => ({
+            rank: p.rank,
+            name: p.name,
+            apr: formatBps(p.apr_bps) ?? "unknown",
+            balance: money(p.balance_cents),
+            minimum_payment: money(p.min_payment_cents),
+          }))
+        : "No active debts recorded.",
+      bills_due_next_14_days: bills.length
+        ? bills.map((b) => ({
+            name: b.name,
+            owner: b.owner_label,
+            due_on: b.due_on,
+            amount: money(b.amount_cents) ?? "varies",
+            autopay: b.autopay,
+            paid: b.paid,
+          }))
+        : "No bills due in the next 14 days.",
+      this_month: {
+        month,
+        household: groups.filter((g) => g.is_household).map(spendRow),
+        outside_household_budget: groups.filter((g) => !g.is_household).map(spendRow),
+        note: groups.length ? undefined : "No spending recorded for this month yet.",
+      },
+      checks: {
+        stale_accounts: stale.map((a) => ({
+          name: a.name,
+          owner: a.owner_label,
+          institution: a.institution_name,
+          last_transaction_on: a.last_txn_on,
+          last_synced_at: a.last_synced_at,
+        })),
+        unmatched_pass_through_count: unmatched.length,
+      },
+      note: "All figures come from the database. Report them as given; do not recompute.",
+    };
+  },
+
+  // A manual balance snapshot. Insert-only on fin_debt_snapshots; the one
+  // update is the debt's APR, and only when apr_percent is given.
+  async log_debt_balance(db, _userId, familyId, args) {
+    const query = str(args, "debt");
+    if (args.balance === undefined || args.balance === null || args.balance === "") {
+      throw new ToolError("balance is required (dollars, e.g. 4210.37; 0 when paid off)");
+    }
+    const balanceCents = cents(() => dollarsToCents(args.balance, "balance"));
+    const asOf = requiredDate(args, "as_of");
+    const tz = await familyTz(db, familyId);
+    if (asOf > localDate(Date.now(), tz)) {
+      throw new ToolError("as_of is in the future — a balance can only be as of today or earlier");
+    }
+    const aprGiven = args.apr_percent !== undefined && args.apr_percent !== null && args.apr_percent !== "";
+    const aprBps = aprGiven ? cents(() => aprPercentToBps(args.apr_percent)) : null;
+
+    const debts = await db.select<{ id: string; name: string; owner_label: string; apr_bps: number | null; is_active: boolean }>(
+      "fin_debts",
+      `select=id,name,owner_label,apr_bps,is_active&family_id=eq.${familyId}&order=name.asc`
+    );
+    const matches = matchDebts(query, debts);
+    if (matches.length !== 1) {
+      const candidates = (matches.length ? matches : debts).map((d) => ({
+        name: d.name,
+        owner: d.owner_label,
+        active: d.is_active,
+      }));
+      return {
+        changed: false,
+        candidates,
+        note: matches.length
+          ? `"${query}" matches more than one debt, so nothing was saved. Ask which one, then call again with its exact name.`
+          : debts.length
+            ? `No debt is named "${query}", so nothing was saved. These are the family's debts; ask which one is meant.`
+            : "The family has no debts recorded yet, so nothing was saved. Add the debt in the app first.",
+      };
+    }
+    const target = matches[0];
+
+    // unique (debt_id, as_of, source): refuse a second manual balance for the
+    // same day with a readable message, before anything is written.
+    const existing = await db.select<{ balance_cents: number }>(
+      "fin_debt_snapshots",
+      `select=balance_cents&family_id=eq.${familyId}&debt_id=eq.${target.id}&as_of=eq.${asOf}&source=eq.manual`
+    );
+    if (existing.length) {
+      throw new ToolError(
+        `${target.name} already has a manual balance as of ${asOf} (${money(existing[0].balance_cents)}). ` +
+          "Nothing was changed. Use a different as_of date, or correct it in the app."
+      );
+    }
+
+    const row = await db.insert<{ id: string }>("fin_debt_snapshots", {
+      family_id: familyId,
+      debt_id: target.id,
+      as_of: asOf,
+      balance_cents: balanceCents,
+      source: "manual",
+    });
+    const result: Record<string, unknown> = {
+      recorded: "debt_balance",
+      id: row.id,
+      debt: target.name,
+      as_of: asOf,
+      balance: money(balanceCents),
+    };
+
+    if (aprBps !== null) {
+      if (aprBps === target.apr_bps) {
+        result.apr = { unchanged: formatBps(aprBps) };
+      } else {
+        try {
+          const changed = await db.update("fin_debts", `id=eq.${target.id}&family_id=eq.${familyId}`, { apr_bps: aprBps });
+          // Zero rows back means RLS refused it or the row is gone: not a success.
+          if (!Array.isArray(changed) || changed.length === 0) {
+            throw new SupabaseError("update changed no row (not found, or RLS refused it)", 403);
+          }
+          result.apr = { from: formatBps(target.apr_bps) ?? "unknown", to: formatBps(aprBps) };
+        } catch (e) {
+          // The balance is already saved; say exactly which half failed rather
+          // than reporting the whole call as an error.
+          if (!(e instanceof SupabaseError)) throw e;
+          result.apr = { updated: false, error: `the balance was saved but the APR was not: ${e.message}` };
+        }
+      }
+    }
+    return result;
+  },
+
+  async add_bill(db, _userId, familyId, args) {
+    const name = str(args, "name");
+    const owner = str(args, "owner_label");
+    const dueDay = args.due_day;
+    if (typeof dueDay !== "number" || !Number.isInteger(dueDay) || dueDay < 1 || dueDay > 31) {
+      throw new ToolError("due_day must be a whole number from 1 to 31");
+    }
+    const amountGiven = args.amount !== undefined && args.amount !== null && args.amount !== "";
+    const amountCents = amountGiven ? cents(() => dollarsToCents(args.amount, "amount")) : null;
+    if (amountCents === 0) throw new ToolError("amount must be more than $0; omit it when the amount varies");
+    if (args.autopay !== undefined && args.autopay !== null && typeof args.autopay !== "boolean") {
+      throw new ToolError("autopay must be true or false");
+    }
+    const autopay = args.autopay === true;
+    const matchText = str(args, "match_text", false) || null;
+
+    // Adding the same bill twice would double it in bills due; refuse quietly.
+    const active = await db.select<{ id: string; name: string; owner_label: string; due_day: number; amount_cents: number | null }>(
+      "fin_bills",
+      `select=id,name,owner_label,due_day,amount_cents&family_id=eq.${familyId}&is_active=is.true`
+    );
+    const same = active.find((b) => b.name.trim().toLowerCase() === name.toLowerCase());
+    if (same) {
+      return {
+        changed: false,
+        existing: { name: same.name, owner: same.owner_label, due_day: same.due_day, amount: money(same.amount_cents) ?? "varies" },
+        note: `An active bill named "${same.name}" already exists, so nothing was added. Edit it in the app if it changed.`,
+      };
+    }
+
+    const row = await db.insert<{ id: string }>("fin_bills", {
+      family_id: familyId,
+      name,
+      owner_label: owner,
+      due_day: dueDay,
+      amount_cents: amountCents,
+      autopay,
+      match_text: matchText,
+    });
+    return {
+      recorded: "bill",
+      id: row.id,
+      name,
+      owner: owner,
+      due_day: dueDay,
+      amount: money(amountCents) ?? "varies",
+      autopay,
+    };
   },
 
   async family_brief(db, _userId, familyId) {
@@ -2149,6 +2470,39 @@ export const HANDLERS: Record<string, Handler> = {
     return { recorded: "food_goal", id: row.id, from: startDate, kcal, targets: overrides };
   },
 };
+
+/** MoneyError is the model's to fix, like any other bad argument. */
+function cents<T>(fn: () => T): T {
+  try {
+    return fn();
+  } catch (e) {
+    if (e instanceof MoneyError) throw new ToolError(e.message);
+    throw e;
+  }
+}
+
+/** Integer cents from the database as "$1,234.56"; a malformed value is a server fault, not the model's. */
+function money(value: unknown, opts: { signed?: boolean } = {}): string | null {
+  return formatCents(value, opts);
+}
+
+/**
+ * A caller-supplied calendar date, never defaulted — the date a balance was
+ * true is information only the user has, same rule as requiredTimestamp.
+ */
+function requiredDate(args: Record<string, unknown>, key: string): string {
+  const v = args[key];
+  if (v === undefined || v === null || v === "") {
+    throw new ToolError(
+      `${key} is required and is deliberately not defaulted to today. It records the date the ` +
+        `balance was true (a statement date, or the day they looked). Ask them for it.`
+    );
+  }
+  if (typeof v !== "string" || !isCalendarDate(v.trim())) {
+    throw new ToolError(`${key} must be a date as YYYY-MM-DD (got "${String(v)}")`);
+  }
+  return v.trim();
+}
 
 /** SettleError is the model's to fix, like any other bad argument. */
 function settleFields<T>(fn: () => T): T {

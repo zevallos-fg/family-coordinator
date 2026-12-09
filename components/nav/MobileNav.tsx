@@ -70,6 +70,7 @@ export const MORE_GROUPS: Array<{ title: string; tone: string; items: Array<{ hr
     title: "Household",
     tone: "text-stone-500",
     items: [
+      { href: "/finance", label: "Money" },
       { href: "/expenses", label: "Expenses" },
       { href: "/vendors", label: "Vendors" },
       { href: "/hurricane", label: "Hurricane" },
