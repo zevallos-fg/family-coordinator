@@ -1,9 +1,9 @@
 import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient } from "@/lib/finance/ui-server";
-import { checkingCash, isMissingRelation, localDate, monthStart, type GroupLine } from "@/lib/finance/ui";
+import { checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
-import { GroupsSection } from "@/components/finance/GroupsSection";
+import { GroupsSection, type GroupTxn } from "@/components/finance/GroupsSection";
 import { NeedsReview } from "@/components/finance/NeedsReview";
 import { ChecksSection } from "@/components/finance/ChecksSection";
 import { AccountsSection } from "@/components/finance/AccountsSection";
@@ -41,13 +41,22 @@ function readError(what: string, error: ReadError): string | null {
  * Every read goes through the authenticated server client, so RLS scopes it to
  * this family; the family_id filters are belt and braces, not the control.
  */
-export default async function FinancePage() {
+export default async function FinancePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ month?: string | string[] }>;
+}) {
   const { familyId } = await requireFamily();
   const supabase = await financeClient();
 
   const now = new Date();
   const today = localDate(now);
-  const month = monthStart(now);
+  const currentMonth = monthStart(now);
+  // ?month=YYYY-MM browses past budgets; a future or malformed month shows this one.
+  const sp = await searchParams;
+  const requested = monthFromParam(typeof sp.month === "string" ? sp.month : null);
+  const month = requested && requested <= currentMonth ? requested : currentMonth;
+  const nextMonthStart = shiftMonth(month, 1);
 
   const [
     summaryRes,
@@ -63,6 +72,7 @@ export default async function FinancePage() {
     monthlyRes,
     reviewRes,
     unmatchedRes,
+    monthTxnsRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -120,6 +130,16 @@ export default async function FinancePage() {
       .select("*")
       .eq("family_id", familyId)
       .order("posted_on", { ascending: false }),
+    supabase
+      .from("fin_transactions")
+      .select("id, posted_on, amount_cents, description, counterparty, group_key")
+      .eq("family_id", familyId)
+      .not("group_key", "is", null)
+      .gte("posted_on", month)
+      .lt("posted_on", nextMonthStart)
+      .order("posted_on", { ascending: false })
+      .order("amount_cents", { ascending: false })
+      .limit(3000),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -231,6 +251,12 @@ export default async function FinancePage() {
   const groupsError =
     seedError ?? readError("this month's groups", groupsReadError) ?? readError("this month's spending", monthlyReadError);
 
+  // The month's rows behind each group total, for the expandable rows.
+  const txnsByGroup: Record<string, GroupTxn[]> = {};
+  for (const t of (monthTxnsRes.data ?? []) as GroupTxn[]) {
+    (txnsByGroup[t.group_key] ??= []).push(t);
+  }
+
   // Review -------------------------------------------------------------------
   const review: ReviewTxn[] = (reviewRes.data ?? []).map((t) => ({
     id: t.id,
@@ -246,8 +272,18 @@ export default async function FinancePage() {
     <div className="mx-auto max-w-md space-y-6 pb-4">
       <header>
         <h1 className="text-lg font-medium text-stone-800">Money</h1>
-        <p className="mt-0.5 text-xs text-stone-500">Debt first: it&apos;s the goal. Then what&apos;s due, the budget, and the checks.</p>
+        <p className="mt-0.5 text-xs text-stone-500">The budget first, then debt, what&apos;s due, and the checks.</p>
       </header>
+
+      <GroupsSection
+        lines={lines}
+        error={groupsError}
+        month={month}
+        prevParam={shiftMonth(month, -1).slice(0, 7)}
+        nextParam={month < currentMonth ? nextMonthStart.slice(0, 7) : null}
+        txnsByGroup={txnsByGroup}
+        txnError={readError("this month's transactions", monthTxnsRes.error)}
+      />
 
       <DebtSection
         summary={summaryRes.data?.[0] ?? null}
@@ -258,7 +294,7 @@ export default async function FinancePage() {
         debtsError={readError("your debts", debtsRes.error) ?? readError("logged balances", snapshotsRes.error)}
         lastSnapshots={lastSnapshots}
         accounts={accountOptions}
-        currentMonth={month}
+        currentMonth={currentMonth}
         today={today}
       />
 
@@ -272,8 +308,6 @@ export default async function FinancePage() {
         debts={debts.map((d) => ({ id: d.id, name: d.name }))}
         today={today}
       />
-
-      <GroupsSection lines={lines} error={groupsError} month={month} />
 
       <NeedsReview
         txns={review}
