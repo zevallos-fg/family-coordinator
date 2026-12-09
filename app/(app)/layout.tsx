@@ -1,6 +1,7 @@
 import { TopNav } from "@/components/nav/TopNav";
 import { MobileNav } from "@/components/nav/MobileNav";
 import { requireFamily } from "@/lib/auth/current-family";
+import { OutboxBanner } from "@/components/baby/OutboxBanner";
 
 export default async function AppLayout({
   children,
@@ -20,7 +21,10 @@ export default async function AppLayout({
       <div className="sm:hidden">
         <MobileNav />
       </div>
-      <main className="max-w-6xl mx-auto px-4 py-6 pb-24 sm:pb-6">{children}</main>
+      <main className="max-w-6xl mx-auto px-4 py-6 pb-24 sm:pb-6">
+        <OutboxBanner />
+        {children}
+      </main>
     </div>
   );
 }
