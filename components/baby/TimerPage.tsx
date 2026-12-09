@@ -14,8 +14,9 @@ import { visibleChipGroups, type BabyEventType } from "@/lib/baby/events";
 import { formatClock, secondsBetween } from "@/lib/baby/format";
 import { AAP_SAFE_SLEEP } from "@/lib/baby/glance";
 import { spanProblem, startProblem } from "@/lib/baby/plausible";
-import { MOODS, SOOTHE_METHODS, ON_HER_OWN, SettleError, fmtMin, methodLabel, moodLabel, sleepSettleFields } from "@/lib/baby/settle";
+import { MOODS, PUT_DOWN, SOOTHE_METHODS, ON_HER_OWN, SettleError, fmtMin, methodLabel, moodLabel, putDownLabel, sleepSettleFields } from "@/lib/baby/settle";
 import { SettlePanel } from "./SettlePanel";
+import { SleepTrials } from "./SleepTrials";
 import type { Json } from "@/lib/supabase/database.types";
 
 /**
@@ -164,6 +165,7 @@ export function TimerPage({
           Settled in {fmtMin(Math.round((Date.parse(open.started_at) - Date.parse(payload.settle_started_at)) / 60_000))}
           {typeof payload.worked === "string" ? ` · ${methodLabel(payload.worked)}` : ""}
           {typeof payload.mood === "string" ? ` · ${moodLabel(payload.mood)}` : ""}
+          {typeof payload.put_down === "string" ? ` · put down ${putDownLabel(payload.put_down).toLowerCase()}` : ""}
         </p>
       )}
 
@@ -172,6 +174,7 @@ export function TimerPage({
           Settling patterns →
         </Link>
       )}
+      {type === "sleep" && <SleepTrials familyId={familyId} kidId={lane.kidId} />}
 
       {latest && groups.length > 0 && (
         <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
@@ -240,6 +243,7 @@ function ManualTimerEntry({
   const [tried, setTried] = useState<string[]>([]);
   const [worked, setWorked] = useState<string | null>(null);
   const [mood, setMood] = useState<string | null>(null);
+  const [putDown, setPutDown] = useState<string | null>(null);
   const isSleep = type === "sleep";
 
   async function save() {
@@ -259,6 +263,7 @@ function ManualTimerEntry({
           tried,
           worked: worked ?? (tried.length ? tried[tried.length - 1] : null),
           mood,
+          putDown,
         });
       } catch (e) {
         toast.error(e instanceof SettleError ? e.message : "Check the settling times.");
@@ -278,6 +283,7 @@ function ManualTimerEntry({
     setTried([]);
     setWorked(null);
     setMood(null);
+    setPutDown(null);
   }
 
   const small = (on: boolean) => `rounded-full px-3 py-1.5 text-xs ${on ? "bg-violet-600 text-white" : "bg-stone-100 text-stone-700"}`;
@@ -341,6 +347,14 @@ function ManualTimerEntry({
           <div className="flex gap-1.5">
             {MOODS.map((m) => (
               <button key={m.value} type="button" aria-pressed={mood === m.value} onClick={() => setMood(mood === m.value ? null : m.value)} className={small(mood === m.value)}>
+                {m.label}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] uppercase tracking-wide text-stone-400">Put down</p>
+          <div className="flex gap-1.5">
+            {PUT_DOWN.map((m) => (
+              <button key={m.value} type="button" aria-pressed={putDown === m.value} onClick={() => setPutDown(putDown === m.value ? null : m.value)} className={small(putDown === m.value)}>
                 {m.label}
               </button>
             ))}

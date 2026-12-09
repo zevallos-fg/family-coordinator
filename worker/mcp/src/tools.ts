@@ -14,19 +14,27 @@ import { SLEEP_LOCATIONS } from "../../../lib/baby/locations";
 import { spanProblem, startProblem } from "../../../lib/baby/plausible";
 // Settling (Yenny's sleep log): same validation and pattern math as /baby/sleep/patterns.
 import {
+  APPLIES_VALUES,
   METHOD_VALUES,
   MOOD_VALUES,
+  PUT_DOWN_VALUES,
   SettleError,
   WORKED_VALUES,
+  appliesLabel,
   byMethod,
   byNap,
+  compareTrial,
   methodLabel,
+  notePayload,
   sleepRows,
   sleepSettleFields,
+  trialPayload,
+  trialsFrom,
 } from "../../../lib/baby/settle";
 // Shared with the app so an event booked in chat starts with exactly the same
 // sourced checklist as one added on the Plan screen.
 import { starterItems } from "../../../lib/plan/events";
+import { addDate, eventEnd, workStatus, zonedDate, zonedInstant, type Block, type FamilyEvent, type Import } from "../../../lib/calendar/schedule";
 import type { EventKind } from "../../../lib/plan/templates";
 // The same published thresholds and warning signs the app shows on /care.
 import { BP_ACTION, bpBand, checkInWarnings, parseBp, type CheckIn } from "../../../lib/care/rules";
@@ -476,6 +484,7 @@ export const TOOL_DEFINITIONS = [
         tried: { type: "array", items: { type: "string", enum: METHOD_VALUES }, description: "Everything tried to settle them, in order." },
         worked: { type: "string", enum: WORKED_VALUES, description: "What finally worked; 'own' = fell asleep on their own." },
         mood: { type: "string", enum: MOOD_VALUES, description: "How they went down." },
+        put_down: { type: "string", enum: PUT_DOWN_VALUES, description: "How they were when laid down: asleep, drowsy or awake." },
         note: { type: "string" },
       },
       required: ["kid", "started_at"],
@@ -496,6 +505,40 @@ export const TOOL_DEFINITIONS = [
         mood: { type: "string", enum: MOOD_VALUES },
       },
       required: ["kid", "started_at", "ended_at"],
+    },
+  },
+  {
+    name: "add_sleep_trial",
+    description:
+      "Start a sleep trial: something the parents decided to try, e.g. 'crib for the first nap', 'swaddle, put down asleep'. " +
+      "sleep_patterns then compares the sleeps it applies to against the week before it started. Log each night's or nap's " +
+      "observations with add_sleep_note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: KID,
+        title: { type: "string", description: "What they're trying, in their words." },
+        applies_to: { type: "string", enum: APPLIES_VALUES, description: "nap1 = first nap, naps, bedtime = night, all." },
+        details: { type: "string" },
+        started_on: { type: "string", description: "YYYY-MM-DD; defaults to today." },
+      },
+      required: ["kid", "title"],
+    },
+  },
+  {
+    name: "end_sleep_trial",
+    description: "Stop a sleep trial (they're no longer trying it). Give its id from sleep_patterns.",
+    inputSchema: { type: "object", properties: { kid: KID, trial_id: { type: "string" } }, required: ["kid", "trial_id"] },
+  },
+  {
+    name: "add_sleep_note",
+    description:
+      "Add a sleep note in the parent's words, e.g. 'today: swaddled, put in crib asleep for nap 1, woke after 20 min'. " +
+      "Attach it to a trial with trial_id when it's about one.",
+    inputSchema: {
+      type: "object",
+      properties: { kid: KID, text: { type: "string" }, trial_id: { type: "string" }, at: { type: "string", description: "ISO-8601; defaults to now." } },
+      required: ["kid", "text"],
     },
   },
   {
@@ -573,6 +616,7 @@ export const TOOL_DEFINITIONS = [
       properties: {
         kid: { type: "string", description: "Optional: the child it is about." },
         event_id: { type: "string", description: "Optional: the event (from list_events) this was researched for; it then shows on that event." },
+        source_id: { type: "string", description: "Optional: the shared link (from save_source) the question came from." },
         question: { type: "string" },
         answer: { type: "string", description: "A short plain-language summary of what the sources say." },
         citations: {
@@ -610,6 +654,7 @@ export const TOOL_DEFINITIONS = [
         title: { type: "string", description: "e.g. '1-month checkup', 'Parent-teacher meeting'" },
         kind: { type: "string", enum: ["medical", "school", "activity", "family", "other"] },
         starts_at: { type: "string", description: "ISO-8601 with offset." },
+        ends_at: { type: "string", description: "Optional end, ISO-8601 with offset. Without it the event counts as an hour." },
         location: { type: "string" },
         with: { type: "string", description: "Doctor, clinic or teacher." },
         notes: { type: "string" },
@@ -647,6 +692,247 @@ export const TOOL_DEFINITIONS = [
         kid: { type: "string", description: "Optional: only this child's events." },
         include_past: { type: "boolean", description: "Also include the last 60 days." },
       },
+    },
+  },
+  {
+    name: "family_schedule",
+    description:
+      "The family calendar for a stretch of days: booked kids'/family events, events synced from their personal " +
+      "Google calendars, and each parent's work time (busy-only). For every family event it says, per parent, " +
+      "whether their work calendar already holds it, clashes with a meeting, or doesn't have it yet ('add_to_work'). " +
+      "Use it for 'what's our week', 'do we clash', 'what do I need to put on my work calendar'. Kid events are " +
+      "added to the work calendar by hand: give the person the event and its link, never invent a work meeting.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        from: { type: "string", description: "Optional YYYY-MM-DD; default today in the family's zone." },
+        days: { type: "integer", description: "Optional, 1-31; default 7." },
+      },
+    },
+  },
+  {
+    name: "add_schedule_blocks",
+    description:
+      "Store one person's outside calendar for a date range, replacing what was stored for that person, source and " +
+      "range. source 'google': events read from their personal Google calendar (via the Google Calendar connector " +
+      "or the phone's calendar); label and calendar name are kept. source 'work_photo': times read from a photo or " +
+      "screenshot of a WORK calendar; busy only, titles are dropped and never stored. source 'manual': typed in. " +
+      "from/to are ISO-8601 with offset and must cover every block (use whole days: midnight to midnight). " +
+      "Days in the range with no blocks are recorded as read and empty. To sync Google: read both parents' " +
+      "calendars for the range, then call this once per person.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        person: { type: "string", description: "First or full name, e.g. 'Yenny'." },
+        source: { type: "string", enum: ["google", "work_photo", "manual"] },
+        from: { type: "string", description: "Range start, ISO-8601 with offset." },
+        to: { type: "string", description: "Range end, ISO-8601 with offset. At most 62 days after from." },
+        blocks: {
+          type: "array",
+          items: {
+            type: "object",
+            properties: {
+              starts_at: { type: "string" },
+              ends_at: { type: "string" },
+              all_day: { type: "boolean" },
+              kind: { type: "string", enum: ["busy", "family_hold", "event"], description: "work_photo: busy or family_hold. google: event." },
+              label: { type: "string", description: "google/manual only." },
+              calendar: { type: "string", description: "google only: which calendar, e.g. 'Family'." },
+              external_id: { type: "string", description: "google only: the event id, so a re-sync doesn't duplicate." },
+            },
+            required: ["starts_at", "ends_at"],
+          },
+        },
+      },
+      required: ["person", "source", "from", "to", "blocks"],
+    },
+  },
+  {
+    name: "save_source",
+    description:
+      "Record a link someone in the family shared (Instagram reel, TikTok, YouTube, web page) with what was read from it: " +
+      "caption, transcript, how it was read, credits spent. Call it before saving what the link is about, and pass the " +
+      "returned source_id to save_recipe / save_idea / log_kid_moment / save_evidence. Returns credits_used_total (Firecrawl credits " +
+      "spent on intake so far). If the link was already shared, " +
+      "it returns the earlier record (repeat: true) and fills in only what was missing, so a transcript is never paid for twice. " +
+      "Never put anything about the children in a call to an outside service; this tool stores, it doesn't fetch.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        url: { type: "string", description: "The link as shared. Tracking parameters are removed before saving." },
+        title: { type: "string" },
+        author: { type: "string", description: "Creator or site, e.g. '@kem_glitch'." },
+        caption: { type: "string" },
+        transcript: { type: "string" },
+        extraction_path: { type: "string", enum: ["caption", "oriane", "whisper", "page", "told"] },
+        language: { type: "string", description: "e.g. 'es', 'en'." },
+        duration_s: { type: "integer" },
+        credits_spent: { type: "integer", description: "Firecrawl credits this read cost (65 for an Oriane hit, 0 on a miss)." },
+        weak_points: { type: "string", description: "What's wrong or unverified in it, in a line or two." },
+      },
+      required: ["url"],
+    },
+  },
+  {
+    name: "pending_sources",
+    description:
+      "Shared videos (Instagram, TikTok, YouTube) saved without a transcript — usually because the computer's browser " +
+      "wasn't reachable, so only the caption was read. Oldest first. Fill each one (Whisper plus any on-screen text) and " +
+      "call save_source again with the same url and extraction_path 'whisper'; it fills in only what was missing. A video " +
+      "with no speech: save transcript 'On screen: …' or '(no speech)' so it stops showing here. Read only.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", description: "Default 20, max 50." } } },
+  },
+  {
+    name: "save_recipe",
+    description:
+      "Save a recipe to the family's recipes (it then shows on the Meals screen and in recall). Take it from the recipe " +
+      "itself — the page or the reel's own words — never invent amounts. If a recipe with the same title or link exists, " +
+      "it's returned instead of duplicated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: { type: "string" },
+        source_id: { type: "string", description: "From save_source." },
+        source_url: { type: "string" },
+        description: { type: "string" },
+        ingredients: { type: "array", items: { type: "string" }, description: "One line each, as written, e.g. '2 cups rice'." },
+        steps: { type: "array", items: { type: "string" } },
+        prep_time_min: { type: "integer" },
+        cook_time_min: { type: "integer" },
+        servings: { type: "integer" },
+        cuisine: { type: "string" },
+        tags: { type: "array", items: { type: "string" }, description: "e.g. 'toddler', 'quick', 'batch'." },
+        notes: { type: "string" },
+      },
+      required: ["title"],
+    },
+  },
+  {
+    name: "save_idea",
+    description:
+      "Keep something to try that isn't booked: a trip, an activity, a place, a gift, a purchase, a parenting approach, " +
+      "a home project. Call recall first; if it's already saved, say so instead. When it gets booked, use update_idea with the event id.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"] },
+        title: { type: "string" },
+        summary: { type: "string", description: "What it is and why it's interesting, a few lines." },
+        kid: { type: "string", description: "Optional: the child it's for." },
+        source_id: { type: "string" },
+        tags: { type: "array", items: { type: "string" } },
+        details: { type: "object", description: "Anything structured: price, address, best season, age range, link." },
+      },
+      required: ["kind", "title"],
+    },
+  },
+  {
+    name: "update_idea",
+    description: "Change an idea's status: planned (with the event id from add_event), done, dropped, or back to saved.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        idea_id: { type: "string" },
+        status: { type: "string", enum: ["saved", "planned", "done", "dropped"] },
+        event_id: { type: "string", description: "When planned: the family event it became." },
+      },
+      required: ["idea_id", "status"],
+    },
+  },
+  {
+    name: "list_ideas",
+    description: "The family's saved ideas, newest first, optionally by kind or status (default: saved and planned).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kind: { type: "string", enum: ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"] },
+        status: { type: "string", enum: ["saved", "planned", "done", "dropped"] },
+      },
+    },
+  },
+  {
+    name: "log_kid_moment",
+    description:
+      "Record something a child did or a parent noticed: kind 'moment' (an everyday thing: first time on the slide, a new word), " +
+      "'milestone' (a developmental milestone), or 'insight' (what a parent noticed works or doesn't: 'calms down faster with " +
+      "the white noise on'). observed_at is when it happened, never now unless it just happened; ask if unclear. " +
+      "Record what was said — never a diagnosis or a judgment of the child's development.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: { type: "string" },
+        kind: { type: "string", enum: ["moment", "milestone", "insight"] },
+        note: { type: "string", description: "In the parent's words." },
+        area: {
+          type: "string",
+          enum: ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"],
+          description: "Optional; default general.",
+        },
+        observed_at: { type: "string", description: "ISO-8601 with offset." },
+        source_id: { type: "string" },
+      },
+      required: ["kid", "kind", "note", "observed_at"],
+    },
+  },
+  {
+    name: "inbox_pending",
+    description:
+      "Links and questions the family added in the app for Claude to handle (oldest first), with who asked. " +
+      "Handle each, then call answer_inbox so the answer shows in the app for the person who asked.",
+    inputSchema: { type: "object", properties: { limit: { type: "integer", description: "Default 10, max 25." } } },
+  },
+  {
+    name: "answer_inbox",
+    description:
+      "Write the answer to an inbox item from inbox_pending; it shows in the app for whoever asked. Plain language, a few lines: " +
+      "what you found, what you saved and where, anything that needs their yes. status 'failed' with a reason when it couldn't be done.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        capture_id: { type: "string" },
+        answer: { type: "string" },
+        status: { type: "string", enum: ["answered", "failed"] },
+      },
+      required: ["capture_id", "answer"],
+    },
+  },
+  {
+    name: "draft_email",
+    description:
+      "Propose an email for a person to approve. It is NOT sent: it waits in the Family app under 'Waiting for your OK' " +
+      "until Fernando or Yenny taps Approve there. Claude can never approve an email. Use it for anything that would go " +
+      "to someone outside the family (a return request, a question to a school, a reply). In chat, show the person the " +
+      "full draft (to, subject, body) and say it's waiting for their OK in the app.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { type: "array", items: { type: "string" }, description: "Email addresses." },
+        cc: { type: "array", items: { type: "string" } },
+        subject: { type: "string" },
+        body: { type: "string", description: "Plain text, in the sender's voice, signed with their name." },
+        why: { type: "string", description: "One line on why this email, e.g. 'Coterie return: 30-day window ends Dec 14'." },
+        send_from: { type: "string", enum: ["fernando", "yenny"], description: "Whose Gmail it goes out from. Only Fernando's is connected today." },
+        reply_to_thread: { type: "string", description: "Optional Gmail thread id to reply in." },
+        capture_id: { type: "string", description: "Optional: the inbox item this answers." },
+      },
+      required: ["to", "subject", "body"],
+    },
+  },
+  {
+    name: "emails_to_send",
+    description:
+      "Emails a person has approved in the app and that haven't been sent yet. Send each one EXACTLY as stored (to, cc, " +
+      "subject, body) with the Gmail connector's send_message, then call mark_email_sent with the Gmail message id. Never " +
+      "send anything that isn't in this list.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "mark_email_sent",
+    description: "Record that an approved email was sent, with the Gmail message id. Refused for an email that wasn't approved.",
+    inputSchema: {
+      type: "object",
+      properties: { draft_id: { type: "string" }, gmail_message_id: { type: "string" } },
+      required: ["draft_id", "gmail_message_id"],
     },
   },
   {
@@ -1211,7 +1497,11 @@ export const HANDLERS: Record<string, Handler> = {
         result.apr = { unchanged: formatBps(aprBps) };
       } else {
         try {
-          await db.update("fin_debts", `id=eq.${target.id}&family_id=eq.${familyId}`, { apr_bps: aprBps });
+          const changed = await db.update("fin_debts", `id=eq.${target.id}&family_id=eq.${familyId}`, { apr_bps: aprBps });
+          // Zero rows back means RLS refused it or the row is gone: not a success.
+          if (!Array.isArray(changed) || changed.length === 0) {
+            throw new SupabaseError("update changed no row (not found, or RLS refused it)", 403);
+          }
           result.apr = { from: formatBps(target.apr_bps) ?? "unknown", to: formatBps(aprBps) };
         } catch (e) {
           // The balance is already saved; say exactly which half failed rather
@@ -1358,6 +1648,7 @@ export const HANDLERS: Record<string, Handler> = {
             tried: args.tried,
             worked: args.worked ?? (Array.isArray(args.tried) && args.tried.length ? args.tried[args.tried.length - 1] : undefined),
             mood: args.mood,
+            putDown: args.put_down,
           })
         ),
       },
@@ -1389,17 +1680,79 @@ export const HANDLERS: Record<string, Handler> = {
     return { recorded: "settle_attempt", id: row.id, kid: kid.name };
   },
 
+  async add_sleep_trial(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const payload = settleFields(() => trialPayload({ title: args.title, appliesTo: args.applies_to, details: args.details }));
+    const tz = await familyTz(db, familyId);
+    const startedOn = str(args, "started_on", false) || localDate(Date.now(), tz);
+    const [start] = nutrition(() => localDayBounds(startedOn, tz));
+    const row = await db.insert<{ id: string }>("baby_events", {
+      family_id: familyId,
+      kid_id: kid.id,
+      event_type: "note",
+      started_at: new Date(start).toISOString(),
+      payload,
+      note: payload.title,
+      logged_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "sleep_trial", id: row.id, kid: kid.name, since: startedOn };
+  },
+
+  async end_sleep_trial(db, _userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const id = str(args, "trial_id");
+    const found = await db.select<{ id: string }>(
+      "baby_events",
+      `select=id&id=eq.${encodeURIComponent(id)}&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=eq.trial&ended_at=is.null`
+    );
+    if (!found.length) throw new ToolError("no running trial with that id for this child; read sleep_patterns for the ids");
+    await db.rpc("fn_baby_update", { p_id: id, p_ended_at: new Date().toISOString() });
+    return { recorded: "sleep_trial_stopped", id };
+  },
+
+  async add_sleep_note(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const trialId = str(args, "trial_id", false) || null;
+    if (trialId) {
+      const found = await db.select<{ id: string }>(
+        "baby_events",
+        `select=id&id=eq.${encodeURIComponent(trialId)}&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=eq.trial`
+      );
+      if (!found.length) throw new ToolError("trial_id doesn't match a trial for this child");
+    }
+    const payload = settleFields(() => notePayload({ text: args.text, trialId }));
+    const row = await db.insert<{ id: string }>("baby_events", {
+      family_id: familyId,
+      kid_id: kid.id,
+      event_type: "note",
+      started_at: optionalTimestamp(args, "at") ?? new Date().toISOString(),
+      payload,
+      note: payload.text,
+      logged_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "sleep_note", id: row.id };
+  },
+
   async sleep_patterns(db, _userId, familyId, args) {
     const kid = await resolveKid(db, familyId, str(args, "kid"));
     const days = Number.isInteger(args.days) ? Math.min(60, Math.max(1, args.days as number)) : 14;
     const tz = await familyTz(db, familyId);
     const now = Date.now();
     const from = now - days * 86_400_000;
+    const trialEvents = await db.select<{ id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown }>(
+      "baby_events",
+      `select=id,event_type,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=eq.note&payload->>kind=in.(trial,sleep_note)&order=started_at.desc&limit=500`
+    );
+    const { trials, notes: sleepNotes } = trialsFrom(trialEvents);
+    // Far enough back to compare each recent trial with the week before it.
+    const loadFrom = trials.filter((t) => t.start > now - 60 * 86_400_000).reduce((m, t) => Math.min(m, t.start - 8 * 86_400_000), from - 86_400_000);
     const [events, notes] = await Promise.all([
       db.select<{ id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown }>(
         "baby_events",
         `select=id,event_type,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=in.(sleep,settle)` +
-          `&started_at=gte.${encodeURIComponent(new Date(from - 86_400_000).toISOString())}&order=started_at.asc&limit=3000`
+          `&started_at=gte.${encodeURIComponent(new Date(loadFrom).toISOString())}&order=started_at.asc&limit=3000`
       ),
       db.select<{ payload: { category?: string; text?: string; detail?: string | null; source?: string; position?: number } }>(
         "baby_events",
@@ -1444,9 +1797,27 @@ export const HANDLERS: Record<string, Handler> = {
         tried: r.tried.map(methodLabel),
         worked: r.worked ? methodLabel(r.worked) : null,
         mood: r.mood,
+        put_down: r.putDown,
         location: r.location,
       })),
       stopped_attempts: failed.map((f) => ({ at: new Date(f.at).toISOString(), minutes: f.minutes, tried: f.tried.map(methodLabel), mood: f.mood })),
+      trials: trials
+        .filter((t) => t.end === null || t.end >= from)
+        .map((t) => {
+          const c = compareTrial(t, all.rows, now);
+          return {
+            id: t.id,
+            trying: t.title,
+            details: t.details,
+            applies_to: appliesLabel(t.appliesTo),
+            since: new Date(t.start).toISOString(),
+            stopped: t.end ? new Date(t.end).toISOString() : null,
+            week_before: { sleeps: c.before.sleeps, median_minutes_to_settle: c.before.settleMed, median_slept_min: c.before.durationMed, fussy_or_crying: `${c.before.fussyPlus} of ${c.before.withMood}` },
+            since_start: { sleeps: c.since.sleeps, median_minutes_to_settle: c.since.settleMed, median_slept_min: c.since.durationMed, fussy_or_crying: `${c.since.fussyPlus} of ${c.since.withMood}` },
+            notes: sleepNotes.filter((n) => n.trialId === t.id).map((n) => ({ at: new Date(n.at).toISOString(), text: n.text })),
+          };
+        }),
+      sleep_notes: sleepNotes.filter((n) => n.at >= from).map((n) => ({ at: new Date(n.at).toISOString(), text: n.text, trial_id: n.trialId })),
       reference_notes: notes
         .sort((a, b) => (a.payload.position ?? 0) - (b.payload.position ?? 0))
         .map((n) => ({ category: n.payload.category, text: n.payload.text, detail: n.payload.detail ?? null, source: n.payload.source })),
@@ -1528,6 +1899,7 @@ export const HANDLERS: Record<string, Handler> = {
       family_id: familyId,
       kid_id: kid?.id ?? null,
       event_id: eventId,
+      source_id: str(args, "source_id", false) || null,
       question: str(args, "question"),
       answer: str(args, "answer"),
       citations: cites,
@@ -1552,12 +1924,15 @@ export const HANDLERS: Record<string, Handler> = {
     const kid = kidName ? await resolveKid(db, familyId, kidName) : null;
     const kind = oneOf(args, "kind", ["medical", "school", "activity", "family", "other"]) as EventKind;
     const startsAt = requiredTimestamp(args, "starts_at");
+    const endsAt = optionalTimestamp(args, "ends_at");
+    if (endsAt && Date.parse(endsAt) <= Date.parse(startsAt)) throw new ToolError("ends_at must be after starts_at");
     const event = await db.insert<{ id: string }>("family_events", {
       family_id: familyId,
       kid_id: kid?.id ?? null,
       kind,
       title: str(args, "title"),
       starts_at: startsAt,
+      ends_at: endsAt,
       location: str(args, "location", false) || null,
       with_whom: str(args, "with", false) || null,
       notes: str(args, "notes", false) || null,
@@ -1604,6 +1979,302 @@ export const HANDLERS: Record<string, Handler> = {
         (kid ? `&kid_id=eq.${kid.id}` : "") +
         `&order=starts_at.asc&limit=20`
     );
+  },
+  async family_schedule(db, _userId, familyId, args) {
+    const fam = await db.select<{ timezone: string | null }>("families", `select=timezone&id=eq.${familyId}`);
+    const tz = fam[0]?.timezone ?? "America/New_York";
+    const fromDate = str(args, "from", false) || zonedDate(Date.now(), tz);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) throw new ToolError("from must be YYYY-MM-DD");
+    const days = args.days === undefined ? 7 : Number(args.days);
+    if (!Number.isInteger(days) || days < 1 || days > 31) throw new ToolError("days must be a whole number from 1 to 31");
+    const fromMs = zonedInstant(fromDate, "00:00", tz);
+    const toMs = zonedInstant(addDate(fromDate, days), "00:00", tz);
+    const from = encodeURIComponent(new Date(fromMs).toISOString());
+    const to = encodeURIComponent(new Date(toMs).toISOString());
+    const [members, kids, events, blocks, imports] = await Promise.all([
+      db.select<{ user_id: string; users: { full_name: string | null } | null }>("family_members", `select=user_id,users(full_name)&family_id=eq.${familyId}`),
+      db.select<{ id: string; name: string }>("kids", `select=id,name&family_id=eq.${familyId}`),
+      db.select<FamilyEvent>(
+        "family_events",
+        `select=id,title,kind,starts_at,ends_at,kid_id,location,status&family_id=eq.${familyId}&status=neq.cancelled` +
+          `&starts_at=gte.${from}&starts_at=lt.${to}&order=starts_at.asc&limit=200`
+      ),
+      db.select<Block>(
+        "schedule_blocks",
+        `select=id,person_user_id,source,kind,starts_at,ends_at,all_day,label,calendar&family_id=eq.${familyId}` +
+          `&starts_at=lt.${to}&ends_at=gt.${from}&order=starts_at.asc&limit=1000`
+      ),
+      db.select<Import & { imported_at: string }>(
+        "schedule_imports",
+        `select=person_user_id,source,range_from,range_to,imported_at&family_id=eq.${familyId}&order=imported_at.desc&limit=200`
+      ),
+    ]);
+    return familyScheduleView({ tz, fromMs, toMs, members, kids, events, blocks, imports });
+  },
+  async add_schedule_blocks(db, _userId, familyId, args) {
+    const person = await resolvePerson(db, str(args, "person"));
+    const source = oneOf(args, "source", ["google", "work_photo", "manual"]);
+    const from = requiredTimestamp(args, "from");
+    const to = requiredTimestamp(args, "to");
+    const blocks = scheduleBlocksInput(args.blocks, source, from, to, person.id);
+    const saved = await db.rpc<number>("fn_replace_schedule_blocks", {
+      p_family_id: familyId,
+      p_person: person.id,
+      p_source: source,
+      p_from: from,
+      p_to: to,
+      p_blocks: blocks,
+      p_written_by: WRITTEN_BY,
+    });
+    return {
+      recorded: "schedule_blocks",
+      person: person.name,
+      source,
+      saved,
+      note: source === "work_photo" ? "Busy times only; no titles were stored." : undefined,
+      link: "https://family-coordinator.vercel.app/calendar",
+    };
+  },
+  async save_source(db, userId, familyId, args) {
+    const url = cleanUrl(str(args, "url"));
+    const fields = sourceFields(args);
+    const existing = await db.select<Record<string, unknown> & { id: string }>(
+      "shared_sources",
+      `select=id,title,caption,transcript,extraction_path,credits_spent&family_id=eq.${familyId}&url=eq.${encodeURIComponent(url)}`
+    );
+    if (existing.length) {
+      const prior = existing[0];
+      // Fill in only what's missing (e.g. the transcript arrived after the caption); never overwrite what was read before.
+      const patch: Record<string, unknown> = {};
+      for (const k of ["title", "author", "caption", "transcript", "language", "duration_s", "weak_points"] as const) {
+        if (fields[k] !== undefined && (prior[k] === null || prior[k] === undefined)) patch[k] = fields[k];
+      }
+      if (fields.extraction_path && ((fields.transcript && !prior.transcript) || !prior.extraction_path)) {
+        patch.extraction_path = fields.extraction_path;
+      }
+      if (fields.credits_spent) patch.credits_spent = Number(prior.credits_spent ?? 0) + Number(fields.credits_spent);
+      if (Object.keys(patch).length) {
+        patch.updated_at = new Date().toISOString();
+        await db.update("shared_sources", `id=eq.${prior.id}&family_id=eq.${familyId}`, patch);
+      }
+      return {
+        recorded: "source",
+        source_id: prior.id,
+        repeat: true,
+        filled_in: Object.keys(patch).filter((k) => k !== "updated_at"),
+        credits_used_total: await creditsUsed(db, familyId),
+      };
+    }
+    const row = await db.insert<{ id: string }>("shared_sources", {
+      family_id: familyId,
+      url,
+      platform: platformOf(url),
+      ...fields,
+      shared_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "source", source_id: row.id, repeat: false, credits_used_total: await creditsUsed(db, familyId) };
+  },
+  async pending_sources(db, _userId, familyId, args) {
+    const limit = Math.min(50, Math.max(1, Number(args.limit ?? 20) || 20));
+    const rows = await db.select<{
+      id: string;
+      url: string;
+      platform: string;
+      title: string | null;
+      extraction_path: string | null;
+      shared_at: string;
+      users: { full_name: string | null } | null;
+    }>(
+      "shared_sources",
+      `select=id,url,platform,title,extraction_path,shared_at,users:shared_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&platform=in.(${VIDEO_PLATFORMS.join(",")})` +
+        `&or=(transcript.is.null,extraction_path.eq.caption)&order=shared_at.asc&limit=${limit}`
+    );
+    return {
+      pending: rows.map((r) => ({
+        source_id: r.id,
+        url: r.url,
+        title: r.title,
+        read_so_far: r.extraction_path ?? "nothing",
+        saved_at: r.shared_at,
+        shared_by: r.users?.full_name ?? null,
+      })),
+      count: rows.length,
+    };
+  },
+  async save_recipe(db, userId, familyId, args) {
+    const title = str(args, "title");
+    const sourceUrl = str(args, "source_url", false) ? cleanUrl(str(args, "source_url")) : null;
+    const dupes = await db.select<{ id: string; title: string }>(
+      "recipes",
+      `select=id,title&family_id=eq.${familyId}&or=(title.ilike.${encodeURIComponent(title.replace(/[%,()*]/g, " "))}` +
+        (sourceUrl ? `,source_url.eq.${encodeURIComponent(sourceUrl)}` : "") +
+        `)&limit=1`
+    );
+    if (dupes.length) return { recorded: "recipe", id: dupes[0].id, repeat: true, title: dupes[0].title };
+    const lines = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]).map(String).map((x) => x.trim()).filter(Boolean) : []);
+    const ingredients = lines("ingredients");
+    const steps = lines("steps");
+    const instructions = [
+      ingredients.length ? "Ingredients:\n" + ingredients.map((x) => `- ${x}`).join("\n") : "",
+      steps.length ? "Steps:\n" + steps.map((x, i) => `${i + 1}. ${x}`).join("\n") : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+    const int = (k: string) => (args[k] === undefined || args[k] === null ? null : Math.max(0, Math.round(Number(args[k]))) || null);
+    const row = await db.insert<{ id: string }>("recipes", {
+      family_id: familyId,
+      title,
+      description: str(args, "description", false) || null,
+      instructions: instructions || null,
+      prep_time_min: int("prep_time_min"),
+      cook_time_min: int("cook_time_min"),
+      servings: int("servings"),
+      cuisine: str(args, "cuisine", false) || null,
+      tags: lines("tags"),
+      notes: str(args, "notes", false) || null,
+      source_url: sourceUrl,
+      source_id: str(args, "source_id", false) || null,
+      created_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "recipe", id: row.id, repeat: false, link: "https://family-coordinator.vercel.app/meal-plans" };
+  },
+  async save_idea(db, userId, familyId, args) {
+    const kidName = str(args, "kid", false);
+    const kid = kidName ? await resolveKid(db, familyId, kidName) : null;
+    const details = args.details && typeof args.details === "object" && !Array.isArray(args.details) ? args.details : {};
+    const row = await db.insert<{ id: string }>("ideas", {
+      family_id: familyId,
+      kind: oneOf(args, "kind", IDEA_KINDS),
+      title: str(args, "title").slice(0, 200),
+      summary: str(args, "summary", false) || null,
+      details,
+      kid_id: kid?.id ?? null,
+      source_id: str(args, "source_id", false) || null,
+      tags: Array.isArray(args.tags) ? (args.tags as unknown[]).map(String).filter(Boolean).slice(0, 20) : [],
+      created_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "idea", id: row.id, link: "https://family-coordinator.vercel.app/ideas" };
+  },
+  async update_idea(db, _userId, familyId, args) {
+    const id = str(args, "idea_id");
+    const status = oneOf(args, "status", ["saved", "planned", "done", "dropped"]);
+    const eventId = str(args, "event_id", false) || null;
+    if (eventId) {
+      const ev = await db.select("family_events", `select=id&id=eq.${encodeURIComponent(eventId)}&family_id=eq.${familyId}`);
+      if (ev.length !== 1) throw new ToolError(`no event ${eventId} in this family`);
+    }
+    const rows = await db.update<{ id: string; title: string }>(
+      "ideas",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&select=id,title`,
+      { status, ...(eventId ? { planned_event_id: eventId } : {}), updated_at: new Date().toISOString() }
+    );
+    if (rows.length !== 1) throw new ToolError(`no idea ${id} in this family; call list_ideas for ids`);
+    return { recorded: "idea_status", id, title: rows[0].title, status };
+  },
+  async list_ideas(db, _userId, familyId, args) {
+    const kind = str(args, "kind", false);
+    const status = str(args, "status", false);
+    if (kind && !IDEA_KINDS.includes(kind)) throw new ToolError(`kind must be one of ${IDEA_KINDS.join(", ")}`);
+    return db.select(
+      "ideas",
+      `select=id,kind,title,summary,tags,status,details,created_at,kids(name),shared_sources(url,author)` +
+        `&family_id=eq.${familyId}` +
+        (kind ? `&kind=eq.${kind}` : "") +
+        (status ? `&status=eq.${encodeURIComponent(status)}` : `&status=in.(saved,planned)`) +
+        `&order=created_at.desc&limit=50`
+    );
+  },
+  async log_kid_moment(db, userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const kind = oneOf(args, "kind", ["moment", "milestone", "insight"]);
+    const area = str(args, "area", false) || "general";
+    if (!MOMENT_AREAS.includes(area)) throw new ToolError(`area must be one of ${MOMENT_AREAS.join(", ")}`);
+    const observedAt = requiredTimestamp(args, "observed_at");
+    if (Date.parse(observedAt) > Date.now() + 5 * 60_000) throw new ToolError("observed_at is in the future");
+    const row = await db.insert<{ id: string }>("kid_milestones", {
+      family_id: familyId,
+      kid_id: kid.id,
+      kind,
+      milestone_type: area,
+      notes: str(args, "note"),
+      logged_at: observedAt,
+      source_id: str(args, "source_id", false) || null,
+      recorded_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return { recorded: "kid_moment", id: row.id, kid: kid.name };
+  },
+  async inbox_pending(db, _userId, familyId, args) {
+    const limit = Math.min(25, Math.max(1, Number(args.limit ?? 10) || 10));
+    return db.select(
+      "captures",
+      `select=id,kind,text,source_url,created_at,users:created_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&kind=in.(link,question)&status=eq.new&completed_at=is.null` +
+        `&order=created_at.asc&limit=${limit}`
+    );
+  },
+  async answer_inbox(db, _userId, familyId, args) {
+    const id = str(args, "capture_id");
+    const answer = str(args, "answer").slice(0, 8000);
+    const status = args.status === undefined ? "answered" : oneOf(args, "status", ["answered", "failed"]);
+    const rows = await db.update<{ id: string }>(
+      "captures",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&kind=in.(link,question)&select=id`,
+      { status, answer, answered_at: new Date().toISOString(), answered_by: WRITTEN_BY }
+    );
+    if (rows.length !== 1) throw new ToolError(`no inbox item ${id}; call inbox_pending for ids`);
+    return { recorded: "inbox_answer", id, status };
+  },
+  async draft_email(db, userId, familyId, args) {
+    const list = (k: string) => (Array.isArray(args[k]) ? (args[k] as unknown[]).map((x) => String(x).trim().toLowerCase()).filter(Boolean) : []);
+    const to = list("to");
+    const cc = list("cc");
+    const bad = [...to, ...cc].filter((a) => !EMAIL_RE.test(a));
+    if (!to.length) throw new ToolError("to needs at least one address");
+    if (bad.length) throw new ToolError(`not an email address: ${bad.join(", ")}`);
+    const sendFrom = args.send_from === undefined ? "fernando" : oneOf(args, "send_from", ["fernando", "yenny"]);
+    const row = await db.insert<{ id: string }>("email_drafts", {
+      family_id: familyId,
+      to_addresses: to,
+      cc_addresses: cc,
+      subject: str(args, "subject").slice(0, 300),
+      body: str(args, "body").slice(0, 20000),
+      why: str(args, "why", false) || null,
+      send_from: sendFrom,
+      reply_to_thread: str(args, "reply_to_thread", false) || null,
+      capture_id: str(args, "capture_id", false) || null,
+      requested_by_user_id: userId,
+      written_by: WRITTEN_BY,
+    });
+    return {
+      recorded: "email_draft",
+      id: row.id,
+      status: "waiting for approval",
+      sent: false,
+      approve_in: "https://family-coordinator.vercel.app/home",
+      note: "Not sent. A person approves it in the app; only then can it be sent.",
+    };
+  },
+  async emails_to_send(db, _userId, familyId) {
+    return db.select(
+      "email_drafts",
+      `select=id,to_addresses,cc_addresses,subject,body,send_from,reply_to_thread,approved_at,approver:approved_by_user_id(full_name)` +
+        `&family_id=eq.${familyId}&status=eq.approved&order=approved_at.asc&limit=20`
+    );
+  },
+  async mark_email_sent(db, _userId, familyId, args) {
+    const id = str(args, "draft_id");
+    const rows = await db.update<{ id: string }>(
+      "email_drafts",
+      `id=eq.${encodeURIComponent(id)}&family_id=eq.${familyId}&status=eq.approved&select=id`,
+      { status: "sent", sent_at: new Date().toISOString(), gmail_message_id: str(args, "gmail_message_id").slice(0, 200) }
+    );
+    if (rows.length !== 1) throw new ToolError(`no approved, unsent email ${id}; only emails a person approved in the app can be marked sent`);
+    return { recorded: "email_sent", id };
   },
   async care_status(db, _userId, familyId, args) {
     const person = await resolvePerson(db, str(args, "person"));
@@ -1858,6 +2529,166 @@ type DoneCandidate = { id: string; kind: DoneKind; item: string; due_on: string 
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MATCH_STOPWORDS = new Set(["the", "a", "an", "to", "of", "and", "is", "it", "done"]);
+
+/** Validate blocks for add_schedule_blocks. Work-photo blocks lose any title before they leave here. */
+export function scheduleBlocksInput(raw: unknown, source: string, from: string, to: string, personId: string): Array<Record<string, unknown>> {
+  if (!Array.isArray(raw)) throw new ToolError("blocks must be an array (it can be empty: an empty range)");
+  if (raw.length > 400) throw new ToolError("at most 400 blocks per call; split the range");
+  const fromMs = Date.parse(from);
+  const toMs = Date.parse(to);
+  if (!(toMs > fromMs)) throw new ToolError("to must be after from");
+  if (toMs - fromMs > 62 * 86_400_000) throw new ToolError("the range can be at most 62 days");
+  // A shared Google calendar shows the same event to both parents, and a
+  // recurring series can repeat an id: key each copy by person and start.
+  const seen = new Set<string>();
+  return raw.map((b, i) => {
+    if (!b || typeof b !== "object") throw new ToolError(`block ${i + 1} must be an object`);
+    const r = b as Record<string, unknown>;
+    const s = typeof r.starts_at === "string" ? Date.parse(r.starts_at) : NaN;
+    const e = typeof r.ends_at === "string" ? Date.parse(r.ends_at) : NaN;
+    if (Number.isNaN(s) || Number.isNaN(e)) throw new ToolError(`block ${i + 1}: starts_at and ends_at must be ISO-8601`);
+    if (e <= s) throw new ToolError(`block ${i + 1}: ends before it starts`);
+    if (s < fromMs || s >= toMs) throw new ToolError(`block ${i + 1} starts outside from..to; widen the range`);
+    const kind = (r.kind as string | undefined) ?? (source === "google" ? "event" : "busy");
+    const allowed = source === "work_photo" ? ["busy", "family_hold"] : ["busy", "family_hold", "event"];
+    if (!allowed.includes(kind)) throw new ToolError(`block ${i + 1}: kind must be one of ${allowed.join(", ")}`);
+    const text = (k: string, max: number) => (typeof r[k] === "string" && (r[k] as string).trim() ? (r[k] as string).trim().slice(0, max) : null);
+    const work = source === "work_photo";
+    return {
+      starts_at: new Date(s).toISOString(),
+      ends_at: new Date(e).toISOString(),
+      all_day: r.all_day === true,
+      kind,
+      label: work ? null : text("label", 200),
+      calendar: work ? null : text("calendar", 80),
+      external_id: (() => {
+        const id = source === "google" ? text("external_id", 300) : null;
+        if (!id) return null;
+        let key = `${personId}:${id}`;
+        if (seen.has(key)) key = `${key}@${new Date(s).toISOString()}`;
+        seen.add(key);
+        return key;
+      })(),
+    };
+  });
+}
+
+/** What family_schedule returns: per day, events with per-parent work status, plus outside calendars. */
+export function familyScheduleView(input: {
+  tz: string;
+  fromMs: number;
+  toMs: number;
+  members: Array<{ user_id: string; users: { full_name: string | null } | null }>;
+  kids: Array<{ id: string; name: string }>;
+  events: FamilyEvent[];
+  blocks: Block[];
+  imports: Array<Import & { imported_at?: string }>;
+}) {
+  const { tz, fromMs, toMs, members, kids, events, blocks, imports } = input;
+  const time = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: tz });
+  const adults = members.map((m) => ({ id: m.user_id, name: (m.users?.full_name ?? "Someone").split(" ")[0] }));
+  const kidName = (id: string | null) => kids.find((k) => k.id === id)?.name ?? null;
+  const byDay = new Map<string, { date: string; family_events: unknown[]; google: unknown[]; work_busy: Record<string, string[]> }>();
+  const day = (ms: number) => {
+    const d = zonedDate(ms, tz);
+    if (!byDay.has(d)) byDay.set(d, { date: d, family_events: [], google: [], work_busy: {} });
+    return byDay.get(d)!;
+  };
+  const toWork: Array<{ person: string; event: string; when: string; ics: string }> = [];
+  for (const e of events) {
+    const s = Date.parse(e.starts_at);
+    const work = Object.fromEntries(adults.map((a) => [a.name, workStatus(e, a.id, blocks, imports)]));
+    const label = `${kidName(e.kid_id) ? `${kidName(e.kid_id)}: ` : ""}${e.title}`;
+    day(s).family_events.push({ id: e.id, title: label, kind: e.kind, from: time(s), to: time(eventEnd(e)), location: e.location, work });
+    for (const a of adults) {
+      if (work[a.name] === "open") toWork.push({ person: a.name, event: label, when: `${zonedDate(s, tz)} ${time(s)}`, ics: `https://family-coordinator.vercel.app/api/calendar/event/${e.id}` });
+    }
+  }
+  for (const b of blocks) {
+    const s = Math.max(Date.parse(b.starts_at), fromMs);
+    if (s >= toMs) continue;
+    const who = adults.find((a) => a.id === b.person_user_id)?.name ?? "Family";
+    if (b.source === "work_photo") {
+      const d = day(s);
+      (d.work_busy[who] ??= []).push(b.all_day ? "all day" : `${time(Date.parse(b.starts_at))}–${time(Date.parse(b.ends_at))}${b.kind === "family_hold" ? " (held for family)" : ""}`);
+    } else {
+      day(s).google.push({ who, title: b.label ?? "Busy", calendar: b.calendar, when: b.all_day ? "all day" : `${time(Date.parse(b.starts_at))}–${time(Date.parse(b.ends_at))}` });
+    }
+  }
+  const lastSynced = (source: string) =>
+    Object.fromEntries(
+      adults.map((a) => [a.name, imports.filter((i) => i.source === source && i.person_user_id === a.id).map((i) => i.imported_at ?? i.range_to).sort().pop() ?? null])
+    );
+  return {
+    time_zone: tz,
+    days: [...byDay.values()].sort((a, b) => a.date.localeCompare(b.date)),
+    add_to_work_calendar: toWork,
+    work_calendar_read: lastSynced("work_photo"),
+    google_synced: lastSynced("google"),
+    note: "work: held = already on their work calendar · clash = a work meeting overlaps · open = not on it yet · unknown = that day of their work calendar hasn't been read",
+  };
+}
+
+const EMAIL_RE = /^[^@\s,]+@[^@\s,]+\.[^@\s,]+$/;
+const VIDEO_PLATFORMS = ["instagram", "tiktok", "youtube"];
+const IDEA_KINDS = ["trip", "activity", "place", "gift", "purchase", "parenting", "home", "other"];
+const MOMENT_AREAS = ["motor_gross", "motor_fine", "language_speech", "cognitive", "social_emotional", "self_care", "physical_growth", "creative", "general"];
+const TRACKING = /^(utm_|igsh|igshid|hvrq|fbclid|gclid|si$|feature$|ref$|ref_src$)/i;
+
+/** A shared link without its tracking parameters, so the same reel shared twice is one source. */
+export function cleanUrl(raw: string): string {
+  let u: URL;
+  try {
+    u = new URL(raw.trim());
+  } catch {
+    throw new ToolError(`"${raw}" isn't a link`);
+  }
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new ToolError("only http(s) links can be saved");
+  for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k);
+  u.hash = "";
+  if (/(^|\.)instagram\.com$/.test(u.hostname)) {
+    u.hostname = "www.instagram.com";
+    u.search = "";
+    if (!u.pathname.endsWith("/")) u.pathname += "/";
+  }
+  return u.toString();
+}
+
+export function platformOf(url: string): string {
+  const h = new URL(url).hostname;
+  if (/instagram\.com$/.test(h)) return "instagram";
+  if (/tiktok\.com$/.test(h)) return "tiktok";
+  if (/(youtube\.com|youtu\.be)$/.test(h)) return "youtube";
+  return "web";
+}
+
+/** Firecrawl credits the family's intake has spent so far (the household budget is set in the skill). */
+async function creditsUsed(db: UserClient, familyId: string): Promise<number> {
+  const rows = await db.select<{ credits_spent: number }>("shared_sources", `select=credits_spent&family_id=eq.${familyId}&credits_spent=gt.0`);
+  return rows.reduce((a, r) => a + (Number(r.credits_spent) || 0), 0);
+}
+
+function sourceFields(args: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  const text = (k: string, max: number) => {
+    const v = args[k];
+    if (typeof v === "string" && v.trim()) out[k] = v.trim().slice(0, max);
+  };
+  text("title", 300);
+  text("author", 200);
+  text("caption", 10000);
+  text("transcript", 100000);
+  text("language", 10);
+  text("weak_points", 4000);
+  if (args.extraction_path !== undefined) out.extraction_path = oneOf(args, "extraction_path", ["caption", "oriane", "whisper", "page", "told"]);
+  if (args.duration_s !== undefined) out.duration_s = Math.round(Number(args.duration_s)) || null;
+  if (args.credits_spent !== undefined) {
+    const c = Math.round(Number(args.credits_spent));
+    if (!Number.isFinite(c) || c < 0) throw new ToolError("credits_spent must be 0 or more");
+    out.credits_spent = c;
+  }
+  return out;
+}
 
 export function normalizeItem(s: string): string {
   return s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();

@@ -49,9 +49,9 @@ app groups spending into the household's budget groups and runs the monthly chec
 - Functions: `security definer` only where required, always
   `set search_path = public, pg_temp`, `revoke all ... from public`, explicit grants.
 
-## Schema (migration `supabase/migrations/20261205060000_finance_teller.sql`)
+## Schema (migration `supabase/migrations/20261209170000_finance.sql`)
 
-Add version `20261205060000` / name `finance_teller` to `supabase/migrations/ledger.json`.
+Add version `20261209170000` / name `finance` to `supabase/migrations/ledger.json`.
 
 ```
 fin_enrollments

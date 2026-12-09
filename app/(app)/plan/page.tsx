@@ -85,6 +85,9 @@ export default async function PlanPage() {
         <h1 className="flex items-center gap-2 text-xl font-medium text-stone-800">
           <CalendarDays className="h-5 w-5 text-violet-600" aria-hidden /> Plan
         </h1>
+        <Link href="/calendar" className="text-sm text-sky-600">
+          Family calendar →
+        </Link>
       </header>
 
       {failed && (
@@ -117,7 +120,7 @@ export default async function PlanPage() {
         </Link>
         <Link href="/capture" className="flex items-center justify-between rounded-xl border border-stone-200 bg-white px-3 py-3 text-sm text-stone-700">
           <span className="flex items-center gap-2">
-            <Inbox className="h-4 w-4 text-violet-600" aria-hidden /> Notes inbox
+            <Inbox className="h-4 w-4 text-violet-600" aria-hidden /> Capture inbox
           </span>
           <span className="text-xs text-stone-500">{inboxRes.count ?? 0}</span>
         </Link>

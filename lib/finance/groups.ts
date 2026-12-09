@@ -1,6 +1,6 @@
 /**
  * Budget-group rule matcher. A pure mirror of fn_fin_apply_rules
- * (supabase/migrations/20261205060000_finance_teller.sql, section 13), used by
+ * (supabase/migrations/20261209170000_finance.sql, section 13), used by
  * the import route (which decides the Rocket Money fallback before insert) and
  * by tests and previews.
  *

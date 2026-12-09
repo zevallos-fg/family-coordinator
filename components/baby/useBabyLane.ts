@@ -1,17 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { createClient } from "@/lib/supabase/client";
+import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { defaultKidId, type BabyEvent } from "@/lib/baby/events";
+import { EMPTY_SNAPSHOT, getSnapshot, refresh as refreshLane, subscribe, type Kid } from "@/lib/baby/laneStore";
 
-export type Kid = { id: string; name: string; birth_date: string | null };
-
-/**
- * Timer types. Diaper and growth are point events whose `ended_at` is null
- * forever, so asking whether one is "open" would light up a timer that never
- * stops.
- */
-const OPEN_TYPES = ["feed", "sleep", "pump", "contraction", "settle"];
+export type { Kid };
 
 export interface BabyLane {
   loading: boolean;
@@ -38,88 +31,45 @@ function readStoredKid(familyId: string): string | null {
 }
 
 /**
- * The reads every baby page needs, in one round trip's worth of parallel queries.
+ * The reads every baby page needs.
  *
- * Shared rather than duplicated per page because "what is running" has exactly
- * one correct answer and it lives in the database: `ended_at IS NULL`. A timer
- * started on /baby/feed has to still be visibly running from /baby after the app
- * has been closed and reopened, and that only works if every page asks the same
- * question of the same source instead of holding its own state.
+ * "What is running" has exactly one correct answer and it lives in the
+ * database: `ended_at IS NULL`. Every page reads the same shared copy of it
+ * (lib/baby/laneStore.ts), which shows the last-known state at once, from
+ * memory or the copy saved on the phone, and re-reads the database behind it.
+ * A timer started on /baby/feed is still visibly running from /baby after the
+ * app has been closed and reopened, because the re-read always wins.
  */
 export function useBabyLane(familyId: string): BabyLane {
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [kids, setKids] = useState<Kid[]>([]);
-  const [events, setEvents] = useState<BabyEvent[]>([]);
-  const [preferredKidId, setPreferredKidId] = useState<string | null>(null);
+  const snap = useSyncExternalStore(
+    useCallback((fn: () => void) => subscribe(familyId, fn), [familyId]),
+    () => getSnapshot(familyId),
+    () => EMPTY_SNAPSHOT
+  );
   const [chosenKidId, setChosenKidId] = useState<string | null>(null);
+  // Undefined until read: until then the lane reports loading, so a tap can't
+  // land on the default child for one frame before the remembered one arrives.
+  const [storedKid, setStoredKid] = useState<string | null | undefined>(undefined);
 
-  const load = useCallback(async () => {
-    const supabase = createClient();
-    // A rolling 24 hours, not since midnight. Roughly a quarter of sleeps cross
-    // midnight, and a since-midnight window dropped a finished 11pm-6am sleep
-    // from every list the moment it ended. The today strip filters to today on
-    // its own.
-    const since = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
-
-    const [kidsRes, todayRes, openRes] = await Promise.all([
-      supabase.from("kids").select("id, name, birth_date").eq("family_id", familyId).order("name"),
-      supabase
-        .from("baby_events")
-        .select("*")
-        .eq("family_id", familyId)
-        .gte("started_at", since)
-        .order("started_at", { ascending: false }),
-      // A sleep started at 11pm is still running at 1am and is not "today".
-      // Missing it would let a second row open on top of the first.
-      supabase
-        .from("baby_events")
-        .select("*")
-        .eq("family_id", familyId)
-        .in("event_type", OPEN_TYPES)
-        .is("ended_at", null)
-        .order("started_at", { ascending: false })
-        .limit(20),
-    ]);
-
-    const nextKids = (kidsRes.data ?? []) as Kid[];
-
-    const merged = new Map<string, BabyEvent>();
-    for (const e of [...(openRes.data ?? []), ...(todayRes.data ?? [])]) {
-      merged.set(e.id, e as BabyEvent);
-    }
-
-    setKids(nextKids);
-    setEvents([...merged.values()].sort((a, b) => b.started_at.localeCompare(a.started_at)));
-
-    const stored = readStoredKid(familyId);
-    setPreferredKidId(
-      stored && nextKids.some((k) => k.id === stored) ? stored : defaultKidId(nextKids)
-    );
-    setFailed(!!(kidsRes.error || todayRes.error || openRes.error));
-    setLoading(false);
+  useEffect(() => {
+    // Re-read on every visit to a baby screen and when the app comes back to
+    // the front: what is on screen is instant, what follows is correct.
+    void refreshLane(familyId);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refreshLane(familyId);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [familyId]);
 
   useEffect(() => {
-    let cancelled = false;
     // An async body, so nothing here sets state synchronously inside the effect.
-    void (async () => {
-      try {
-        await load();
-      } catch {
-        if (!cancelled) {
-          setFailed(true);
-          setLoading(false);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [load]);
+    void (async () => setStoredKid(readStoredKid(familyId)))();
+  }, [familyId]);
 
-  const kidId =
-    chosenKidId && kids.some((k) => k.id === chosenKidId) ? chosenKidId : preferredKidId;
+  const kids = snap.kids;
+  const preferredKidId = storedKid && kids.some((k) => k.id === storedKid) ? storedKid : defaultKidId(kids);
+  const kidId = chosenKidId && kids.some((k) => k.id === chosenKidId) ? chosenKidId : preferredKidId;
 
   const chooseKid = useCallback(
     (id: string) => {
@@ -133,7 +83,9 @@ export function useBabyLane(familyId: string): BabyLane {
     [familyId]
   );
 
-  return { loading, failed, kids, kidId, chooseKid, events, refresh: load };
+  const refresh = useCallback(() => refreshLane(familyId), [familyId]);
+
+  return { loading: !snap.loaded || storedKid === undefined, failed: snap.failed, kids, kidId, chooseKid, events: snap.events, refresh };
 }
 
 /** The most recent event of a type, running or finished. */

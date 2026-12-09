@@ -29,7 +29,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MIGRATIONS = join(ROOT, "supabase", "migrations");
-const FINANCE = "20261205060000_finance_teller.sql";
+const FINANCE = "20261209170000_finance.sql";
 
 async function loadPglite() {
   const dir = process.env.PGLITE_DIR;
@@ -70,6 +70,8 @@ create table storage.objects (id uuid primary key default gen_random_uuid(), buc
 alter table storage.objects enable row level security;
 create function storage.foldername(name text) returns text[] language sql immutable as
   $$ select (string_to_array(name, '/'))[1:array_length(string_to_array(name, '/'), 1) - 1] $$;
+-- Supabase ships this publication; later migrations add tables to it.
+create publication supabase_realtime;
 create schema if not exists vault;
 create table vault.secrets (id uuid primary key default gen_random_uuid(), name text unique, description text,
   secret text not null, created_at timestamptz not null default now());

@@ -7,6 +7,7 @@ import { formatElapsed, secondsBetween } from "@/lib/baby/format";
 import { startProblem } from "@/lib/baby/plausible";
 import {
   MOODS,
+  PUT_DOWN,
   ON_HER_OWN,
   SOOTHE_METHODS,
   defaultWorked,
@@ -113,6 +114,7 @@ export function SettlePanel({
         tried: tried.map((t) => t.method),
         worked,
         ...(payload.mood ? { mood: payload.mood } : {}),
+        ...(payload.put_down ? { put_down: payload.put_down } : {}),
         settle_id: open.id,
       },
     });
@@ -223,6 +225,24 @@ export function SettlePanel({
               aria-pressed={payload.mood === m.value}
               onClick={() => void save({ ...payload, mood: payload.mood === m.value ? null : m.value })}
               className={chip(payload.mood === m.value)}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className="space-y-1.5">
+        <p className="text-[11px] uppercase tracking-wide text-stone-400">Put down</p>
+        <div className="flex gap-2">
+          {PUT_DOWN.map((m) => (
+            <button
+              key={m.value}
+              type="button"
+              data-testid={`settle-put-${m.value}`}
+              aria-pressed={payload.put_down === m.value}
+              onClick={() => void save({ ...payload, put_down: payload.put_down === m.value ? null : m.value })}
+              className={chip(payload.put_down === m.value)}
             >
               {m.label}
             </button>

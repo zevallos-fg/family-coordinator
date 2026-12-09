@@ -27,7 +27,8 @@ export const SOOTHE_METHODS = [
   { value: "rock", label: "Rock" },
   { value: "pat", label: "Pat" },
   { value: "walk", label: "Walk" },
-  { value: "wrap", label: "Wrap" },
+  // Stored as "wrap" (Yenny's first word for it); shown as Swaddle.
+  { value: "wrap", label: "Swaddle" },
   { value: "other", label: "Other" },
 ] as const;
 export type Method = (typeof SOOTHE_METHODS)[number]["value"];
@@ -47,6 +48,15 @@ export type Mood = (typeof MOODS)[number]["value"];
 export const MOOD_VALUES: string[] = MOODS.map((m) => m.value);
 export const moodLabel = (v: string | null | undefined) => MOODS.find((m) => m.value === v)?.label ?? "";
 
+/** How they were when laid down — the step toward settling on their own. */
+export const PUT_DOWN = [
+  { value: "asleep", label: "Asleep" },
+  { value: "drowsy", label: "Drowsy" },
+  { value: "awake", label: "Awake" },
+] as const;
+export const PUT_DOWN_VALUES: string[] = PUT_DOWN.map((p) => p.value);
+export const putDownLabel = (v: string | null | undefined) => PUT_DOWN.find((p) => p.value === v)?.label ?? "";
+
 export class SettleError extends Error {}
 
 export type Try = { method: string; at: string };
@@ -56,6 +66,7 @@ export type SettlePayload = {
   worked?: string | null;
   outcome?: "asleep" | "stopped";
   sleep_id?: string;
+  put_down?: string | null;
 };
 
 /** Tap a method: add it (with the time), or take it back off if tapped again. */
@@ -79,6 +90,7 @@ export function sleepSettleFields(input: {
   tried?: unknown;
   worked?: unknown;
   mood?: unknown;
+  putDown?: unknown;
 }): Record<string, string | string[]> {
   const out: Record<string, string | string[]> = {};
   if (input.settleStartedAt) {
@@ -104,6 +116,11 @@ export function sleepSettleFields(input: {
     const m = String(input.mood);
     if (!MOOD_VALUES.includes(m)) throw new SettleError(`mood must be one of ${MOOD_VALUES.join(", ")}`);
     out.mood = m;
+  }
+  if (input.putDown !== undefined && input.putDown !== null && input.putDown !== "") {
+    const p = String(input.putDown);
+    if (!PUT_DOWN_VALUES.includes(p)) throw new SettleError(`put_down must be one of ${PUT_DOWN_VALUES.join(", ")}`);
+    out.put_down = p;
   }
   return out;
 }
@@ -136,6 +153,7 @@ export type SleepRow = {
   worked: string | null;
   mood: string | null;
   location: string | null;
+  putDown: string | null;
 };
 
 export type FailedSettle = { id: string; at: number; minutes: number | null; tried: string[]; mood: string | null };
@@ -206,6 +224,7 @@ export function sleepRows(events: Ev[], nowMs: number, timeZone?: string): { row
       worked: typeof p.worked === "string" ? p.worked : null,
       mood: typeof p.mood === "string" ? p.mood : null,
       location: typeof p.location === "string" ? p.location : null,
+      putDown: typeof p.put_down === "string" ? p.put_down : null,
     });
     if (wokeAt !== null && (lastWake === null || wokeAt > lastWake)) lastWake = wokeAt;
   }
@@ -292,4 +311,112 @@ export function fmtMin(m: number | null): string {
   if (m === null) return "—";
   if (m < 60) return `${m}m`;
   return `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, "0")}m`;
+}
+
+// ── Trials: what they're trying, and whether it's helping ──────────────────────
+
+/**
+ * A trial is one thing they decided to try ("crib for the first nap",
+ * "swaddle, put down asleep"), from a start date until they stop it, applied to
+ * some sleeps. Stored as a baby_events 'note' with payload.kind 'trial'
+ * (started_at = start, ended_at = when stopped); notes along the way are 'note'
+ * rows with kind 'sleep_note', optionally pointing at a trial.
+ */
+export const APPLIES_TO = [
+  { value: "nap1", label: "First nap" },
+  { value: "naps", label: "All naps" },
+  { value: "bedtime", label: "Night" },
+  { value: "all", label: "Every sleep" },
+] as const;
+export const APPLIES_VALUES: string[] = APPLIES_TO.map((a) => a.value);
+export const appliesLabel = (v: string | null | undefined) => APPLIES_TO.find((a) => a.value === v)?.label ?? "Every sleep";
+
+export type Trial = { id: string; title: string; appliesTo: string; details: string | null; start: number; end: number | null };
+export type SleepNote = { id: string; at: number; text: string; trialId: string | null };
+
+type NoteEv = { id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown };
+
+export function trialsFrom(events: NoteEv[]): { trials: Trial[]; notes: SleepNote[] } {
+  const trials: Trial[] = [];
+  const notes: SleepNote[] = [];
+  for (const e of events) {
+    if (e.event_type !== "note") continue;
+    const p = (e.payload ?? {}) as Record<string, unknown>;
+    if (p.kind === "trial" && typeof p.title === "string") {
+      trials.push({
+        id: e.id,
+        title: p.title,
+        appliesTo: typeof p.applies_to === "string" && APPLIES_VALUES.includes(p.applies_to) ? p.applies_to : "all",
+        details: typeof p.details === "string" && p.details.trim() ? p.details : null,
+        start: Date.parse(e.started_at),
+        end: e.ended_at ? Date.parse(e.ended_at) : null,
+      });
+    } else if (p.kind === "sleep_note" && typeof p.text === "string") {
+      notes.push({ id: e.id, at: Date.parse(e.started_at), text: p.text, trialId: typeof p.trial_id === "string" ? p.trial_id : null });
+    }
+  }
+  trials.sort((a, b) => b.start - a.start);
+  notes.sort((a, b) => b.at - a.at);
+  return { trials, notes };
+}
+
+export function trialPayload(input: { title: unknown; appliesTo?: unknown; details?: unknown }) {
+  const title = typeof input.title === "string" ? input.title.trim() : "";
+  if (!title) throw new SettleError("what are you trying? (title)");
+  if (title.length > 120) throw new SettleError("keep the title under 120 characters");
+  const appliesTo = input.appliesTo === undefined || input.appliesTo === null || input.appliesTo === "" ? "all" : String(input.appliesTo);
+  if (!APPLIES_VALUES.includes(appliesTo)) throw new SettleError(`applies_to must be one of ${APPLIES_VALUES.join(", ")}`);
+  const details = typeof input.details === "string" && input.details.trim() ? input.details.trim().slice(0, 1000) : undefined;
+  return { kind: "trial", topic: "sleep", title, applies_to: appliesTo, ...(details ? { details } : {}) };
+}
+
+export function notePayload(input: { text: unknown; trialId?: string | null }) {
+  const text = typeof input.text === "string" ? input.text.trim() : "";
+  if (!text) throw new SettleError("the note is empty");
+  if (text.length > 2000) throw new SettleError("keep a note under 2000 characters");
+  return { kind: "sleep_note", topic: "sleep", text, ...(input.trialId ? { trial_id: input.trialId } : {}) };
+}
+
+/** Does this sleep fall under what the trial applies to? */
+export function appliesTo(trial: Pick<Trial, "appliesTo">, row: Pick<SleepRow, "napIndex">): boolean {
+  switch (trial.appliesTo) {
+    case "nap1":
+      return row.napIndex === 1;
+    case "naps":
+      return row.napIndex !== null;
+    case "bedtime":
+      return row.napIndex === null;
+    default:
+      return true;
+  }
+}
+
+export type TrialSide = {
+  sleeps: number;
+  settleMed: number | null;
+  durationMed: number | null;
+  /** Of sleeps with a mood logged: went down fussy or crying. */
+  fussyPlus: number;
+  withMood: number;
+};
+
+const side = (rows: SleepRow[]): TrialSide => ({
+  sleeps: rows.length,
+  settleMed: median(rows.map((r) => r.settleMin)),
+  durationMed: median(rows.map((r) => r.durationMin)),
+  fussyPlus: rows.filter((r) => r.mood === "fussy" || r.mood === "crying").length,
+  withMood: rows.filter((r) => r.mood).length,
+});
+
+/**
+ * The sleeps a trial covers since it started, against the same kind of sleep
+ * in the week before. Small numbers say little: the caller shows the counts.
+ */
+export function compareTrial(trial: Trial, rows: SleepRow[], nowMs: number, beforeDays = 7): { before: TrialSide; since: TrialSide } {
+  const end = trial.end ?? nowMs;
+  const match = rows.filter((r) => appliesTo(trial, r));
+  return {
+    before: side(match.filter((r) => r.asleepAt < trial.start && r.asleepAt >= trial.start - beforeDays * 86_400_000)),
+    since: side(match.filter((r) => r.asleepAt >= trial.start && r.asleepAt <= end)),
+  };
 }

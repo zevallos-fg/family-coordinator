@@ -90,6 +90,16 @@ RLS). No DELETE, no SQL passthrough, no schema access.
 | `add_event` | `family_events` + its starter checklist in `event_items` (same templates as the app: `lib/plan/templates.ts`) |
 | `add_event_item` | `event_items` (question, bring, prep or decision; https sources only) |
 | `list_events` | reads `family_events` with their checklists |
+| `save_source` | `shared_sources`: one row per shared link (caption, transcript, how it was read, credits). A re-share fills gaps instead of duplicating |
+| `pending_sources` | read-only: shared videos whose transcript is missing (`transcript` null or `extraction_path` = caption), oldest first |
+| `save_recipe` | `recipes` (+ `source_id`); returns the existing recipe on a title/link match |
+| `save_idea` / `update_idea` / `list_ideas` | `ideas`: trips, activities, places, gifts, parenting approaches; `planned_event_id` when booked |
+| `log_kid_moment` | `kid_milestones` with `kind` moment / milestone / insight, `logged_at` = when it happened |
+| `inbox_pending` / `answer_inbox` | `captures` with `kind` link/question and `status` new → answered/failed: the app's queue for Claude |
+| `draft_email` | `email_drafts` insert, status draft only. Nothing is sent; a person approves in the app |
+| `emails_to_send` / `mark_email_sent` | approved, unsent drafts; marking sent is refused unless a person approved it. The worker sends `x-family-client: connector` on every request, and `fn_approve_email_draft` refuses any request carrying it |
+| `family_schedule` | reads `family_events`, `schedule_blocks`, `schedule_imports`: per-day events with each parent's work status (held / clash / open / unknown) and what still needs adding to a work calendar |
+| `add_schedule_blocks` | `fn_replace_schedule_blocks`: replaces one person's google / work_photo / manual blocks for a range; work_photo titles are dropped here and refused by the database |
 | `care_status` | reads `care_profiles`, `care_logs`, `v_care_medication_status` — a grown-up's recovery picture with the published BP actions and matched warning signs (`lib/care/rules.ts`) |
 | `log_bp` | `care_logs` (bp); returns the Preeclampsia Foundation action for the reading |
 | `add_care_medication` | `care_medications` (dose as on the label; never computed) |
@@ -101,6 +111,9 @@ RLS). No DELETE, no SQL passthrough, no schema access.
 | `nutrition_today` | reads `care_profiles`, `person_nutrition_targets`, `care_logs` — a day's food against the sourced breastfeeding intakes, plus movement and the exercise-clearance gate |
 | `set_food_goal` | `person_nutrition_targets` (append; latest start_date in effect wins) |
 | `log_settle_attempt` | `baby_events` (settle, outcome stopped) — a settling attempt that didn't end in sleep |
+| `add_sleep_trial` | `baby_events` (note, kind trial) — something they're trying; compared against the week before in `sleep_patterns` |
+| `end_sleep_trial` | `baby_events` (closes the trial) |
+| `add_sleep_note` | `baby_events` (note, kind sleep_note), optionally tied to a trial |
 | `sleep_patterns` | reads `baby_events` (sleep, settle, reference notes) — naps by number, awake window before, minutes to settle, what was tried and what worked (`lib/baby/settle.ts`) |
 
 The baby-log tools build their rows with `src/baby.ts`, which is tested against

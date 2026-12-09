@@ -34,7 +34,7 @@ Then push them to Vercel as Sensitive variables with
 
 ## 3. Database
 
-1. Apply `supabase/migrations/20261205060000_finance_teller.sql`.
+1. Apply `supabase/migrations/20261209170000_finance.sql`.
 2. Check the two Vault calls match this project: the migration calls
    `vault.create_secret(secret, name, description)` and `vault.update_secret(id, secret)`
    positionally. They were validated against stand-ins, not a live Supabase.

@@ -24,6 +24,13 @@ export default function manifest(): MetadataRoute.Manifest {
       { src: "/icon-maskable-192.png", sizes: "192x192", type: "image/png", purpose: "maskable" },
       { src: "/icon-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
     ],
+    // Android: "Share → Family" from Instagram, Chrome, etc. lands in the notes
+    // inbox (app/share/route.ts). iOS doesn't support share targets for web apps.
+    share_target: {
+      action: "/share",
+      method: "GET",
+      params: { title: "title", text: "text", url: "url" },
+    },
     // Android surfaces these on long-press of the launcher icon. iOS ignores them.
     shortcuts: [
       {

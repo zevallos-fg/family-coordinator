@@ -1,6 +1,6 @@
 import type { Database } from "@/lib/supabase/database.types";
 import { SLEEP_LOCATIONS } from "./locations";
-import { MOODS, MOOD_VALUES, ON_HER_OWN, SOOTHE_METHODS, WORKED_VALUES } from "./settle";
+import { MOODS, MOOD_VALUES, ON_HER_OWN, PUT_DOWN, PUT_DOWN_VALUES, SOOTHE_METHODS, WORKED_VALUES } from "./settle";
 
 export { SLEEP_LOCATIONS };
 
@@ -122,6 +122,12 @@ export const DETAIL_CHIPS: Record<BabyEventType, ChipGroup[]> = {
       label: "What worked",
       options: WORKED_VALUES,
       optionLabels: { ...Object.fromEntries(SOOTHE_METHODS.map((m) => [m.value, m.label])), [ON_HER_OWN]: "On their own" },
+    },
+    {
+      key: "put_down",
+      label: "Put down",
+      options: PUT_DOWN_VALUES,
+      optionLabels: Object.fromEntries(PUT_DOWN.map((m) => [m.value, m.label])),
     },
   ],
 };

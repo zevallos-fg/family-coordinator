@@ -7,7 +7,21 @@ import { createClient } from "@/lib/supabase/client";
 import { useBabyLane } from "./useBabyLane";
 import { useKidEvents } from "./reports/useKidEvents";
 import { REPORT_COLORS } from "@/lib/baby/reports";
-import { byMethod, byNap, fmtMin, methodLabel, moodLabel, sleepRows, type SleepRow } from "@/lib/baby/settle";
+import {
+  appliesLabel,
+  byMethod,
+  byNap,
+  compareTrial,
+  fmtMin,
+  methodLabel,
+  moodLabel,
+  putDownLabel,
+  sleepRows,
+  type SleepNote,
+  type SleepRow,
+  type Trial,
+} from "@/lib/baby/settle";
+import { useSleepTrials } from "./SleepTrials";
 
 const RANGES = [7, 14, 30] as const;
 const TYPES = ["sleep", "settle"];
@@ -117,6 +131,7 @@ function rowLine(r: SleepRow, withHead = true) {
     r.tried.length ? `tried ${r.tried.map(methodLabel).join(" → ")}` : null,
     r.worked ? `worked: ${methodLabel(r.worked)}` : null,
     r.mood ? moodLabel(r.mood) : null,
+    r.putDown ? `put down ${putDownLabel(r.putDown).toLowerCase()}` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -140,7 +155,13 @@ export function SleepPatterns({ familyId }: { familyId: string }) {
     // A day earlier, so the first day's awake windows have the sleep before them.
     return d.getTime() - 86_400_000;
   })();
-  const { events, failed } = useKidEvents(lane.kidId, since, TYPES);
+  const sleepTrials = useSleepTrials(lane.kidId);
+  // Load far enough back to compare each recent trial with the week before it.
+  const earliestTrial = sleepTrials.trials
+    .filter((t) => nowMs !== null && t.start > nowMs - 60 * 86_400_000)
+    .reduce((m, t) => Math.min(m, t.start - 8 * 86_400_000), Infinity);
+  const loadFrom = since === null ? null : Math.min(since, earliestTrial);
+  const { events, failed } = useKidEvents(lane.kidId, loadFrom, TYPES);
   const notes = useReferenceNotes(familyId);
   if (nowMs === null || since === null) return <div className="min-h-screen" />;
   return (
@@ -153,6 +174,8 @@ export function SleepPatterns({ familyId }: { familyId: string }) {
       events={events}
       failed={failed}
       notes={notes}
+      trials={sleepTrials.trials}
+      sleepNotes={sleepTrials.notes}
       nowMs={nowMs}
       since={since}
     />
@@ -168,6 +191,8 @@ export function PatternsView({
   events,
   failed,
   notes,
+  trials = [],
+  sleepNotes = [],
   nowMs,
   since,
 }: {
@@ -179,18 +204,21 @@ export function PatternsView({
   events: Array<{ id: string; event_type: string; started_at: string; ended_at: string | null; payload: unknown }> | null;
   failed: boolean;
   notes: RefNote[];
+  trials?: Trial[];
+  sleepNotes?: SleepNote[];
   nowMs: number;
   since: number;
 }) {
   const [picked, setPicked] = useState<SleepRow | null>(null);
   const kid = kids.find((k) => k.id === kidId) ?? null;
 
-  const { rows, failedSettles } = useMemo(() => {
-    if (!events) return { rows: [] as SleepRow[], failedSettles: [] };
+  const { rows, allRows, failedSettles } = useMemo(() => {
+    if (!events) return { rows: [] as SleepRow[], allRows: [] as SleepRow[], failedSettles: [] };
     const all = sleepRows(events, nowMs);
     const from = since + 86_400_000;
-    return { rows: all.rows.filter((r) => r.asleepAt >= from), failedSettles: all.failed.filter((f) => f.at >= from) };
+    return { rows: all.rows.filter((r) => r.asleepAt >= from), allRows: all.rows, failedSettles: all.failed.filter((f) => f.at >= from) };
   }, [events, nowMs, since]);
+  const shownTrials = trials.filter((t) => t.end === null || t.end >= since + 86_400_000);
   const naps = byNap(rows);
   const methods = byMethod(rows, failedSettles);
   const withSettle = rows.filter((r) => r.settleMin !== null || r.worked || r.mood).length;
@@ -251,6 +279,67 @@ export function PatternsView({
           start putting them down, tap what you try, then <span className="text-stone-800">Asleep</span>. Patterns show up here after a
           few days.
         </p>
+      )}
+
+      {shownTrials.length > 0 && (
+        <section className="space-y-1.5" data-testid="patterns-trials">
+          <h2 className="text-xs uppercase tracking-wide text-stone-400">What you&apos;re trying</h2>
+          {shownTrials.map((t) => {
+            const c = compareTrial(t, allRows, nowMs);
+            const cell = (v: string) => <td className="px-1.5 py-1.5">{v}</td>;
+            const tNotes = sleepNotes.filter((n) => n.trialId === t.id).slice(0, 4);
+            return (
+              <div key={t.id} className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3">
+                <div>
+                  <p className="text-sm text-stone-800">{t.title}</p>
+                  <p className="text-[11px] text-stone-500">
+                    {appliesLabel(t.appliesTo)} · since {new Date(t.start).toLocaleDateString("en-US", { month: "short", day: "numeric" })}
+                    {t.end ? ` · stopped ${new Date(t.end).toLocaleDateString("en-US", { month: "short", day: "numeric" })}` : ""}
+                  </p>
+                  {t.details && <p className="text-xs text-stone-600">{t.details}</p>}
+                </div>
+                <table className="w-full whitespace-nowrap text-xs tabular-nums">
+                  <thead>
+                    <tr className="text-left text-[11px] text-stone-500">
+                      <th className="font-normal" />
+                      <th className="px-1.5 font-normal">Sleeps</th>
+                      <th className="px-1.5 font-normal">Settle</th>
+                      <th className="px-1.5 font-normal">Slept</th>
+                      <th className="px-1.5 font-normal">Fussy+</th>
+                    </tr>
+                  </thead>
+                  <tbody className="text-stone-800">
+                    {(
+                      [
+                        ["Week before", c.before],
+                        ["Since", c.since],
+                      ] as const
+                    ).map(([label, s]) => (
+                      <tr key={label}>
+                        <td className="py-1.5 text-stone-600">{label}</td>
+                        {cell(String(s.sleeps))}
+                        {cell(fmtMin(s.settleMed))}
+                        {cell(fmtMin(s.durationMed))}
+                        {cell(s.withMood ? `${s.fussyPlus} of ${s.withMood}` : "—")}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+                {c.since.sleeps < 5 && <p className="text-[11px] text-stone-500">Only {c.since.sleeps} so far — give it a few more days before reading much into it.</p>}
+                {tNotes.length > 0 && (
+                  <ul className="space-y-0.5 border-t border-stone-100 pt-2">
+                    {tNotes.map((n) => (
+                      <li key={n.id} className="text-[11px] text-stone-600">
+                        <span className="text-stone-500">{new Date(n.at).toLocaleDateString("en-US", { month: "short", day: "numeric" })} · </span>
+                        {n.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            );
+          })}
+        </section>
       )}
 
       {naps.length > 0 && (
@@ -358,6 +447,13 @@ export function PatternsView({
                       {rowLine(r, false)}
                     </li>
                   ))}
+                  {sleepNotes
+                    .filter((n) => n.at >= day && n.at < day + 86_400_000)
+                    .map((n) => (
+                      <li key={n.id} className="text-[11px] italic leading-snug text-stone-500">
+                        Note: {n.text}
+                      </li>
+                    ))}
                 </ul>
               </li>
             ))}

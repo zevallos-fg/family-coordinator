@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertTriangle, HeartPulse } from "lucide-react";
-import { createClient } from "@/lib/supabase/client";
+import { familyBrief } from "@/lib/supabase/family-brief";
 import { BP_ACTION, bpBand, daysSince } from "@/lib/care/rules";
 import { nextDueLabel } from "@/lib/baby/medicine";
 import { exerciseGate, targetsFor, WEEKLY_MINUTES, type Nutrients } from "@/lib/care/nutrition";
@@ -34,7 +34,7 @@ export function CareCard({ familyId }: { familyId: string }) {
   useEffect(() => {
     let cancelled = false;
     void (async () => {
-      const { data, error } = await createClient().rpc("fn_family_brief", { p_family_id: familyId });
+      const { data, error } = await familyBrief(familyId);
       if (cancelled || error || !data) return;
       setCare(((data as { care?: CareBrief[] }).care ?? []) as CareBrief[]);
       setNowMs(Date.now());

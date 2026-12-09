@@ -145,6 +145,7 @@ export type Database = {
       }
       baby_events: {
         Row: {
+          client_ref: string | null
           created_at: string
           ended_at: string | null
           event_type: string
@@ -159,6 +160,7 @@ export type Database = {
           written_by: string
         }
         Insert: {
+          client_ref?: string | null
           created_at?: string
           ended_at?: string | null
           event_type: string
@@ -173,6 +175,7 @@ export type Database = {
           written_by?: string
         }
         Update: {
+          client_ref?: string | null
           created_at?: string
           ended_at?: string | null
           event_type?: string
@@ -395,32 +398,51 @@ export type Database = {
       }
       captures: {
         Row: {
+          answer: string | null
+          answered_at: string | null
+          answered_by: string | null
           category_id: string | null
           completed_at: string | null
           created_at: string
           created_by_user_id: string | null
           family_id: string
           id: string
+          kind: string
+          source_url: string | null
+          status: string
           text: string
           voice_transcription: boolean
         }
+        ComputedFields: never
         Insert: {
+          answer?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
           category_id?: string | null
           completed_at?: string | null
           created_at?: string
           created_by_user_id?: string | null
           family_id: string
           id?: string
+          kind?: string
+          source_url?: string | null
+          status?: string
           text: string
           voice_transcription?: boolean
         }
         Update: {
+          answer?: string | null
+          answered_at?: string | null
+          answered_by?: string | null
           category_id?: string | null
           completed_at?: string | null
           created_at?: string
           created_by_user_id?: string | null
           family_id?: string
           id?: string
+          kind?: string
+          source_url?: string | null
+          status?: string
           text?: string
           voice_transcription?: boolean
         }
@@ -1064,6 +1086,101 @@ export type Database = {
           },
         ]
       }
+      email_drafts: {
+        Row: {
+          approved_at: string | null
+          approved_by_user_id: string | null
+          body: string
+          capture_id: string | null
+          cc_addresses: string[]
+          created_at: string
+          family_id: string
+          gmail_message_id: string | null
+          id: string
+          reply_to_thread: string | null
+          requested_by_user_id: string | null
+          send_from: string
+          sent_at: string | null
+          status: string
+          subject: string
+          to_addresses: string[]
+          updated_at: string
+          why: string | null
+          written_by: string
+        }
+        Insert: {
+          approved_at?: string | null
+          approved_by_user_id?: string | null
+          body: string
+          capture_id?: string | null
+          cc_addresses?: string[]
+          created_at?: string
+          family_id: string
+          gmail_message_id?: string | null
+          id?: string
+          reply_to_thread?: string | null
+          requested_by_user_id?: string | null
+          send_from?: string
+          sent_at?: string | null
+          status?: string
+          subject: string
+          to_addresses: string[]
+          updated_at?: string
+          why?: string | null
+          written_by?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by_user_id?: string | null
+          body?: string
+          capture_id?: string | null
+          cc_addresses?: string[]
+          created_at?: string
+          family_id?: string
+          gmail_message_id?: string | null
+          id?: string
+          reply_to_thread?: string | null
+          requested_by_user_id?: string | null
+          send_from?: string
+          sent_at?: string | null
+          status?: string
+          subject?: string
+          to_addresses?: string[]
+          updated_at?: string
+          why?: string | null
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "email_drafts_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_capture_id_fkey"
+            columns: ["capture_id"]
+            isOneToOne: false
+            referencedRelation: "captures"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_requested_by_user_id_fkey"
+            columns: ["requested_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "email_drafts_approved_by_user_id_fkey"
+            columns: ["approved_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       evidence_cards: {
         Row: {
           answer: string
@@ -1076,8 +1193,10 @@ export type Database = {
           id: string
           kid_id: string | null
           question: string
+          source_id: string | null
           written_by: string
         }
+        ComputedFields: never
         Insert: {
           answer: string
           child_age_days?: number | null
@@ -1089,6 +1208,7 @@ export type Database = {
           id?: string
           kid_id?: string | null
           question: string
+          source_id?: string | null
           written_by?: string
         }
         Update: {
@@ -1102,6 +1222,7 @@ export type Database = {
           id?: string
           kid_id?: string | null
           question?: string
+          source_id?: string | null
           written_by?: string
         }
         Relationships: [
@@ -1131,6 +1252,13 @@ export type Database = {
             columns: ["kid_id"]
             isOneToOne: false
             referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "evidence_cards_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -1537,6 +1665,97 @@ export type Database = {
           },
         ]
       }
+      ideas: {
+        Row: {
+          created_at: string
+          created_by_user_id: string | null
+          details: Json
+          family_id: string
+          id: string
+          kid_id: string | null
+          kind: string
+          planned_event_id: string | null
+          source_id: string | null
+          status: string
+          summary: string | null
+          tags: string[]
+          title: string
+          updated_at: string
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          created_by_user_id?: string | null
+          details?: Json
+          family_id: string
+          id?: string
+          kid_id?: string | null
+          kind: string
+          planned_event_id?: string | null
+          source_id?: string | null
+          status?: string
+          summary?: string | null
+          tags?: string[]
+          title: string
+          updated_at?: string
+          written_by?: string
+        }
+        Update: {
+          created_at?: string
+          created_by_user_id?: string | null
+          details?: Json
+          family_id?: string
+          id?: string
+          kid_id?: string | null
+          kind?: string
+          planned_event_id?: string | null
+          source_id?: string | null
+          status?: string
+          summary?: string | null
+          tags?: string[]
+          title?: string
+          updated_at?: string
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "ideas_created_by_user_id_fkey"
+            columns: ["created_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_kid_id_fkey"
+            columns: ["kid_id"]
+            isOneToOne: false
+            referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_planned_event_id_fkey"
+            columns: ["planned_event_id"]
+            isOneToOne: false
+            referencedRelation: "family_events"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "ideas_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inbox_emails: {
         Row: {
           body: string | null
@@ -1853,27 +2072,40 @@ export type Database = {
           family_id: string
           id: string
           kid_id: string
+          kind: string
           logged_at: string
           milestone_type: string
           notes: string | null
+          recorded_by_user_id: string | null
+          source_id: string | null
+          written_by: string
         }
+        ComputedFields: never
         Insert: {
           created_at?: string
           family_id: string
           id?: string
           kid_id: string
+          kind?: string
           logged_at: string
           milestone_type: string
           notes?: string | null
+          recorded_by_user_id?: string | null
+          source_id?: string | null
+          written_by?: string
         }
         Update: {
           created_at?: string
           family_id?: string
           id?: string
           kid_id?: string
+          kind?: string
           logged_at?: string
           milestone_type?: string
           notes?: string | null
+          recorded_by_user_id?: string | null
+          source_id?: string | null
+          written_by?: string
         }
         Relationships: [
           {
@@ -1888,6 +2120,20 @@ export type Database = {
             columns: ["kid_id"]
             isOneToOne: false
             referencedRelation: "kids"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kid_milestones_recorded_by_user_id_fkey"
+            columns: ["recorded_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "kid_milestones_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -2994,12 +3240,15 @@ export type Database = {
           prep_time_min: number | null
           rotation_status: string | null
           servings: number | null
+          source_id: string | null
           source_image: string | null
           source_url: string | null
           tags: string[] | null
           times_cooked: number
           title: string
+          written_by: string
         }
+        ComputedFields: never
         Insert: {
           cook_time_min?: number | null
           created_at?: string
@@ -3014,11 +3263,13 @@ export type Database = {
           prep_time_min?: number | null
           rotation_status?: string | null
           servings?: number | null
+          source_id?: string | null
           source_image?: string | null
           source_url?: string | null
           tags?: string[] | null
           times_cooked?: number
           title: string
+          written_by?: string
         }
         Update: {
           cook_time_min?: number | null
@@ -3034,11 +3285,13 @@ export type Database = {
           prep_time_min?: number | null
           rotation_status?: string | null
           servings?: number | null
+          source_id?: string | null
           source_image?: string | null
           source_url?: string | null
           tags?: string[] | null
           times_cooked?: number
           title?: string
+          written_by?: string
         }
         Relationships: [
           {
@@ -3053,6 +3306,13 @@ export type Database = {
             columns: ["family_id"]
             isOneToOne: false
             referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "recipes_source_id_fkey"
+            columns: ["source_id"]
+            isOneToOne: false
+            referencedRelation: "shared_sources"
             referencedColumns: ["id"]
           },
         ]
@@ -3201,6 +3461,125 @@ export type Database = {
           },
         ]
       }
+      schedule_blocks: {
+        Row: {
+          all_day: boolean
+          calendar: string | null
+          created_at: string
+          created_by: string | null
+          ends_at: string
+          external_id: string | null
+          family_id: string
+          id: string
+          kind: string
+          label: string | null
+          person_user_id: string | null
+          source: string
+          starts_at: string
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          all_day?: boolean
+          calendar?: string | null
+          created_at?: string
+          created_by?: string | null
+          ends_at: string
+          external_id?: string | null
+          family_id: string
+          id?: string
+          kind?: string
+          label?: string | null
+          person_user_id?: string | null
+          source: string
+          starts_at: string
+          written_by?: string
+        }
+        Update: {
+          all_day?: boolean
+          calendar?: string | null
+          created_at?: string
+          created_by?: string | null
+          ends_at?: string
+          external_id?: string | null
+          family_id?: string
+          id?: string
+          kind?: string
+          label?: string | null
+          person_user_id?: string | null
+          source?: string
+          starts_at?: string
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_blocks_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_blocks_person_user_id_fkey"
+            columns: ["person_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      schedule_imports: {
+        Row: {
+          blocks: number
+          created_by: string | null
+          family_id: string
+          id: string
+          imported_at: string
+          person_user_id: string | null
+          range_from: string
+          range_to: string
+          source: string
+        }
+        ComputedFields: never
+        Insert: {
+          blocks?: number
+          created_by?: string | null
+          family_id: string
+          id?: string
+          imported_at?: string
+          person_user_id?: string | null
+          range_from: string
+          range_to: string
+          source: string
+        }
+        Update: {
+          blocks?: number
+          created_by?: string | null
+          family_id?: string
+          id?: string
+          imported_at?: string
+          person_user_id?: string | null
+          range_from?: string
+          range_to?: string
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "schedule_imports_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "schedule_imports_person_user_id_fkey"
+            columns: ["person_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       seasonal_checklists: {
         Row: {
           completed_at: string | null
@@ -3238,6 +3617,85 @@ export type Database = {
             columns: ["family_id"]
             isOneToOne: false
             referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      shared_sources: {
+        Row: {
+          author: string | null
+          caption: string | null
+          created_at: string
+          credits_spent: number
+          duration_s: number | null
+          extraction_path: string | null
+          family_id: string
+          id: string
+          language: string | null
+          platform: string
+          shared_at: string
+          shared_by_user_id: string | null
+          title: string | null
+          transcript: string | null
+          updated_at: string
+          url: string
+          weak_points: string | null
+          written_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          author?: string | null
+          caption?: string | null
+          created_at?: string
+          credits_spent?: number
+          duration_s?: number | null
+          extraction_path?: string | null
+          family_id: string
+          id?: string
+          language?: string | null
+          platform?: string
+          shared_at?: string
+          shared_by_user_id?: string | null
+          title?: string | null
+          transcript?: string | null
+          updated_at?: string
+          url: string
+          weak_points?: string | null
+          written_by?: string
+        }
+        Update: {
+          author?: string | null
+          caption?: string | null
+          created_at?: string
+          credits_spent?: number
+          duration_s?: number | null
+          extraction_path?: string | null
+          family_id?: string
+          id?: string
+          language?: string | null
+          platform?: string
+          shared_at?: string
+          shared_by_user_id?: string | null
+          title?: string | null
+          transcript?: string | null
+          updated_at?: string
+          url?: string
+          weak_points?: string | null
+          written_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "shared_sources_family_id_fkey"
+            columns: ["family_id"]
+            isOneToOne: false
+            referencedRelation: "families"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "shared_sources_shared_by_user_id_fkey"
+            columns: ["shared_by_user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
             referencedColumns: ["id"]
           },
         ]
@@ -4078,9 +4536,14 @@ export type Database = {
     Functions: FinanceFunctions & {
       fn_accept_invite: { Args: { p_token: string }; Returns: string }
       fn_age_engine_sync: { Args: never; Returns: number }
+      fn_approve_email_draft: {
+        Args: { p_id: string; p_seen_updated_at: string }
+        Returns: string
+      }
       fn_baby_log: {
         Args: {
           p_at?: string
+          p_client_ref?: string
           p_event_type: string
           p_family_id: string
           p_kid_id?: string
@@ -4092,6 +4555,7 @@ export type Database = {
       fn_baby_toggle: {
         Args: {
           p_at?: string
+          p_client_ref?: string
           p_event_type: string
           p_family_id: string
           p_kid_id?: string
@@ -4266,6 +4730,18 @@ export type Database = {
           p_usage_id: string
         }
         Returns: undefined
+      }
+      fn_replace_schedule_blocks: {
+        Args: {
+          p_blocks: Json
+          p_family_id: string
+          p_from: string
+          p_person: string
+          p_source: string
+          p_to: string
+          p_written_by?: string
+        }
+        Returns: number
       }
       fn_soft_delete: {
         Args: { p_row_id: string; p_table: string }
@@ -4447,7 +4923,7 @@ export const Constants = {
 // ─── BEGIN finance (hand-written; Track B, finance-server) ────────────────────
 // Hand-written from docs/finance/CONTRACT.md and the finance-schema branch's migration
 // (checked against it), because migration
-// 20261205060000_finance_teller ships unapplied, so `supabase gen types` cannot
+// 20261209170000_finance ships unapplied, so `supabase gen types` cannot
 // see it yet. Hooked into Database above as `FinanceTables & {`, `FinanceViews & {`
 // and `FinanceFunctions & {`. When types are regenerated from a database that has
 // the migration, delete this whole block and those three `Finance* &` prefixes.

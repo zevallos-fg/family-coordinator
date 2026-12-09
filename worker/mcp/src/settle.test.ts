@@ -85,3 +85,52 @@ describe("settling from chat", () => {
     }
   });
 });
+
+describe("sleep trials from chat", () => {
+  function tdb(trialRows: unknown[] = []) {
+    const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
+    const rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
+    const client = {
+      async insert(table: string, row: Record<string, unknown>) {
+        inserts.push({ table, row });
+        return { id: `row${inserts.length}` };
+      },
+      async rpc(fn: string, args: Record<string, unknown>) {
+        rpcs.push({ fn, args });
+        return {};
+      },
+      async select(table: string, query: string) {
+        if (table === "kids") return KIDS;
+        if (table === "families") return [{ timezone: "America/New_York" }];
+        if (table === "baby_events" && query.includes("payload->>kind=eq.trial")) return trialRows;
+        return [];
+      },
+    } as unknown as UserClient;
+    return { client, inserts, rpcs };
+  }
+  it("starts a trial at local midnight of the day given", async () => {
+    const { client, inserts } = tdb();
+    await HANDLERS.add_sleep_trial(client, "u", "fam", { kid: "Evaluna", title: "Crib for the first nap", applies_to: "nap1", details: "swaddled, put down asleep", started_on: "2026-12-08" });
+    expect(inserts[0].row).toMatchObject({
+      event_type: "note",
+      started_at: "2026-12-08T05:00:00.000Z",
+      payload: { kind: "trial", topic: "sleep", title: "Crib for the first nap", applies_to: "nap1", details: "swaddled, put down asleep" },
+    });
+    await expect(HANDLERS.add_sleep_trial(client, "u", "fam", { kid: "Evaluna", title: "x", applies_to: "lunch" })).rejects.toBeInstanceOf(ToolError);
+  });
+  it("notes attach only to a real trial; stopping needs a running one", async () => {
+    const none = tdb();
+    await expect(HANDLERS.add_sleep_note(none.client, "u", "fam", { kid: "Evaluna", text: "hi", trial_id: "nope" })).rejects.toBeInstanceOf(ToolError);
+    await expect(HANDLERS.end_sleep_trial(none.client, "u", "fam", { kid: "Evaluna", trial_id: "nope" })).rejects.toBeInstanceOf(ToolError);
+    const one = tdb([{ id: "tr" }]);
+    await HANDLERS.add_sleep_note(one.client, "u", "fam", { kid: "Evaluna", text: "swaddled, put in crib asleep for nap 1", trial_id: "tr" });
+    expect(one.inserts[0].row).toMatchObject({ event_type: "note", payload: { kind: "sleep_note", text: "swaddled, put in crib asleep for nap 1", trial_id: "tr" } });
+    await HANDLERS.end_sleep_trial(one.client, "u", "fam", { kid: "Evaluna", trial_id: "tr" });
+    expect(one.rpcs[0]).toMatchObject({ fn: "fn_baby_update", args: { p_id: "tr" } });
+  });
+  it("log_sleep keeps how they were put down", async () => {
+    const { client, inserts } = tdb();
+    await HANDLERS.log_sleep(client, "u", "fam", { kid: "Evaluna", started_at: "2026-12-08T08:50:00-05:00", ended_at: "2026-12-08T09:40:00-05:00", location: "crib", put_down: "asleep" });
+    expect(inserts[0].row).toMatchObject({ payload: { location: "crib", put_down: "asleep" } });
+  });
+});
