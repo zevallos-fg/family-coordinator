@@ -14,8 +14,13 @@ export type WeekItem = {
   due_on: string;
   amount_cents: number;
   kind: "bill" | "income";
-  source: "recurring" | "bill";
+  source: "recurring" | "bill" | "sheet";
+  /** For a sheet bill counted today because its due day passed unpaid. */
+  late_from?: string;
 };
+
+/** One line of the cash-flow sheet's plan (see sheetPlan in sheet.ts). */
+export type PlannedLine = { name: string; due_on: string; planned_on: string; amount_cents: number; kind: "bill" | "income"; paid: boolean };
 
 export type SavedBillDue = { name: string | null; due_on: string | null; amount_cents: number | null; paid: boolean | null };
 export type CashAccount = { name: string; balance_cents: number };
@@ -35,8 +40,12 @@ export type WeekPlan = {
   /** Cash less bills due before the next paycheck; null without a paycheck or balance. */
   untilPaydayCents: number | null;
   nextPay: RecurringItem | null;
-  /** Recurring items after this week, soonest first, at most 6. */
+  /** What repeats or is planned after the window, soonest first. */
   later: RecurringItem[];
+  /** Already through the bank this week (sheet plan only). */
+  paid: WeekItem[];
+  /** Where the in/out lines came from. */
+  source: "sheet" | "history";
 };
 
 const near = (a: WeekItem, r: { amount_cents: number; next_on: string }) =>
@@ -66,11 +75,20 @@ export function weekPlan(input: {
   recurring: RecurringItem[];
   /** How many days ahead, today included: 7 (default) or 14. */
   days?: number;
+  /**
+   * The cash-flow sheet's plan from the start of this week through the window
+   * and two weeks past it. When given, it is the source of what goes in and
+   * out of checking (history-based repeats are ignored: many are card charges
+   * that never touch checking), and lines already at the bank show as paid.
+   */
+  planned?: PlannedLine[] | null;
 }): WeekPlan {
   const { today, recurring } = input;
   const span = Math.max(1, input.days ?? 7);
   const weekEnd = addDays(today, span - 1);
   const days = Array.from({ length: span }, (_, i) => addDays(today, i));
+
+  if (input.planned) return fromSheet(input, span, weekEnd, days);
 
   const saved: WeekItem[] = input.savedDue
     .filter((b) => b.due_on && b.due_on >= today && b.due_on <= weekEnd && !b.paid && b.amount_cents)
@@ -118,5 +136,64 @@ export function weekPlan(input: {
       .filter((r) => r.next_on > weekEnd)
       .sort((a, b) => a.next_on.localeCompare(b.next_on))
       .slice(0, 8),
+    paid: [],
+    source: "history",
+  };
+}
+
+function fromSheet(
+  input: { today: string; accounts: CashAccount[] | null; savedDue: SavedBillDue[]; planned?: PlannedLine[] | null },
+  span: number,
+  weekEnd: string,
+  days: string[]
+): WeekPlan {
+  const { today } = input;
+  const planned = input.planned ?? [];
+  const toItem = (p: PlannedLine): WeekItem => ({
+    name: p.name,
+    due_on: p.due_on,
+    amount_cents: p.amount_cents,
+    kind: p.kind,
+    source: "sheet",
+    late_from: !p.paid && p.planned_on < today ? p.planned_on : undefined,
+  });
+  const inWindow = planned.filter((p) => p.due_on <= weekEnd);
+  const open = inWindow.filter((p) => !p.paid && p.due_on >= today);
+  const out = open.filter((p) => p.kind === "bill").map(toItem);
+  const pay = open.filter((p) => p.kind === "income").map(toItem);
+  const paid = inWindow.filter((p) => p.paid).map(toItem);
+  const dueCents = out.reduce((s, i) => s + i.amount_cents, 0);
+  const payCents = pay.reduce((s, i) => s + i.amount_cents, 0);
+  const accounts = input.accounts ?? [];
+  const cashCents = input.accounts === null || accounts.length === 0 ? null : accounts.reduce((s, a) => s + a.balance_cents, 0);
+  const firstPay = planned.find((p) => p.kind === "income" && !p.paid && p.due_on >= today) ?? null;
+  const nextPay: RecurringItem | null = firstPay
+    ? { name: firstPay.name, kind: "income", amount_cents: firstPay.amount_cents, cadence: "biweekly", last_on: firstPay.due_on, next_on: firstPay.due_on, count: 0, group_key: null }
+    : null;
+  const untilPaydayCents =
+    cashCents === null || !firstPay
+      ? null
+      : cashCents - planned.filter((p) => p.kind === "bill" && !p.paid && p.due_on >= today && p.due_on < firstPay.due_on).reduce((s, p) => s + p.amount_cents, 0);
+  const later: RecurringItem[] = planned
+    .filter((p) => !p.paid && p.due_on > weekEnd)
+    .slice(0, 10)
+    .map((p) => ({ name: p.name, kind: p.kind, amount_cents: p.amount_cents, cadence: "monthly", last_on: p.due_on, next_on: p.due_on, count: 0, group_key: null }));
+  void span;
+  return {
+    today,
+    weekEnd,
+    days,
+    cashCents,
+    accounts,
+    out,
+    pay,
+    dueCents,
+    payCents,
+    afterCents: cashCents === null ? null : cashCents - dueCents + payCents,
+    untilPaydayCents,
+    nextPay,
+    later,
+    paid,
+    source: "sheet",
   };
 }
