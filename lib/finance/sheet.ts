@@ -120,7 +120,8 @@ export function matchPosted(items: SheetItem[], txns: BankTxn[], start: string, 
   const pool = txns.filter((t) => t.posted_on >= start && t.posted_on <= end).map((t) => ({ ...t, used: false }));
   const posted: SheetItem[] = [];
   const unposted: SheetItem[] = [];
-  // Exact amounts first, so a near amount never takes another bill's line; then within $1.
+  // Exact amounts first, so a near amount never takes another bill's line; then within $1;
+  // then a cell that two or three bank lines add up to (two Macy's payments, $85 + $825 to Hernan).
   const hits = new Map<SheetItem, boolean>();
   for (const pass of [0, 100]) {
     for (const it of items) {
@@ -132,8 +133,29 @@ export function matchPosted(items: SheetItem[], txns: BankTxn[], start: string, 
       }
     }
   }
+  for (const it of items) {
+    if (hits.get(it)) continue;
+    const free = pool.filter((t) => !t.used && Math.sign(-t.amount_cents) === Math.sign(it.cents));
+    const combo = findCombo(free, it.cents);
+    if (combo) {
+      combo.forEach((t) => (t.used = true));
+      hits.set(it, true);
+    }
+  }
   for (const it of items) (hits.get(it) ? posted : unposted).push(it);
   return { posted, unposted };
+}
+
+/** Two or three lines (out of at most 40) whose amounts add up to the cell, within $1. */
+function findCombo<T extends { amount_cents: number }>(lines: T[], cents: number): T[] | null {
+  const xs = lines.slice(0, 40);
+  const want = (t: T[]) => Math.abs(-t.reduce((s, x) => s + x.amount_cents, 0) - cents) <= 100;
+  for (let i = 0; i < xs.length; i++)
+    for (let j = i + 1; j < xs.length; j++) {
+      if (want([xs[i], xs[j]])) return [xs[i], xs[j]];
+      for (let k = j + 1; k < xs.length; k++) if (want([xs[i], xs[j], xs[k]])) return [xs[i], xs[j], xs[k]];
+    }
+  return null;
 }
 
 export type TieOut = { end: string; sheetCents: number; bankCents: number; diffCents: number; reconciled: boolean };
@@ -242,4 +264,64 @@ export function sheetBillsDue(
     }
   }
   return out;
+}
+
+export type PlannedItem = {
+  name: string;
+  /** When it counts: its due day (or payday) in its week; a late unpaid bill counts today. */
+  due_on: string;
+  /** The day the sheet has it due, kept so a late bill can say so. */
+  planned_on: string;
+  amount_cents: number;
+  kind: "bill" | "income";
+  paid: boolean;
+  section: Section;
+};
+
+/** Both of you are paid on the 15th and the last day of the month; a pay cell lands on that day if it's in its week. */
+function payDayInWeek(week: { start: string; end: string }): string {
+  for (let d = week.start; d <= week.end; d = addDays(d, 1)) {
+    const day = Number(d.slice(8, 10));
+    const monthEnd = new Date(Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)), 0)).getUTCDate();
+    if (day === 15 || day === monthEnd) return d;
+  }
+  return week.end;
+}
+
+/**
+ * Everything the sheet plans in and out of the two checking accounts from
+ * the start of this week through `end`, each marked paid if the bank already
+ * has it. Pooled rows (Misc, Venmo, BankForge) in a week that has started are
+ * actuals filled in from the bank, so they count as paid; transfers between
+ * the two of you are left out (they move money between your accounts).
+ */
+export function sheetPlan(weeks: SheetWeek[], today: string, end: string, accounts: Partial<Record<Section, BankAccount | null>> = {}): PlannedItem[] {
+  const out: PlannedItem[] = [];
+  for (const w of weeks) {
+    if (w.end < today || w.start > end) continue;
+    const started = w.start <= today;
+    for (const s of ["fz", "ym"] as const) {
+      const items = w[s].items.filter((it) => !TRANSFER_ROW.test(it.label));
+      const acct = accounts[s];
+      const matchable = items.filter((it) => !POOLED_ROW.test(it.label) || /income from work/i.test(it.label));
+      const posted = new Set(acct && started ? matchPosted(matchable, acct.txns, w.start, w.end).posted.map((i) => i.row) : []);
+      for (const it of items) {
+        const income = it.cents > 0 && /income/i.test(it.label);
+        const pooled = POOLED_ROW.test(it.label) && !income;
+        const planned_on = income ? payDayInWeek(w) : dueDateInWeek(w, it.dueDay);
+        if (planned_on > end) continue;
+        const paid = posted.has(it.row) || (pooled && started);
+        out.push({
+          name: `${it.label.replace(/\s+\(A\)\s*$/, "").trim()} (${SECTION_ROWS[s].who})`,
+          due_on: !paid && planned_on < today ? today : planned_on,
+          planned_on,
+          amount_cents: Math.abs(it.cents),
+          kind: income || it.cents > 0 ? "income" : "bill",
+          paid,
+          section: s,
+        });
+      }
+    }
+  }
+  return out.sort((a, b) => a.due_on.localeCompare(b.due_on) || b.amount_cents - a.amount_cents);
 }

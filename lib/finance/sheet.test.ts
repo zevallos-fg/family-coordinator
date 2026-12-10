@@ -224,3 +224,80 @@ describe("properties", () => {
     );
   });
 });
+
+import { matchPosted, sheetPlan, type SheetItem } from "./sheet";
+import { weekPlan } from "./week";
+
+describe("what's paid and what's due, from the sheet", () => {
+  it("a cell paid in two or three bank lines counts as paid (Macy's $66.20 + $50; Hernan $85 + $825)", () => {
+    const item = (cents: number, row = 38): SheetItem => ({ row, label: "x", cents, dueDay: 1, isBill: true });
+    const lines = [
+      { posted_on: "2026-11-30", amount_cents: 8500 },
+      { posted_on: "2026-12-02", amount_cents: 82500 },
+      { posted_on: "2026-12-02", amount_cents: 6620 },
+      { posted_on: "2026-12-02", amount_cents: 5000 },
+    ];
+    const r = matchPosted([item(-91000), item(-11620, 34)], lines, "2026-11-28", "2026-12-04");
+    expect(r.unposted).toEqual([]);
+    expect(matchPosted([item(-99999)], lines, "2026-11-28", "2026-12-04").unposted).toHaveLength(1);
+  });
+
+  it("this week's sheet lines: bills not at the bank are due (late ones flagged), Misc actuals are paid", () => {
+    const weeks = parseSheet({
+      ...REAL,
+      values: REAL.values.map((r, i) => (i === 17 ? [...r.slice(0, 2), "($430.04)"] : r)),
+    });
+    const acct = { balanceCents: 153667, txns: [{ posted_on: "2026-12-07", amount_cents: 43004 }], firstOn: "2026-10-05" };
+    const plan = sheetPlan(weeks, "2026-12-10", "2026-12-23", { fz: acct });
+    const due = plan.filter((p) => !p.paid).map((p) => [p.name, p.due_on, p.planned_on, p.amount_cents]);
+    expect(due).toEqual([
+      ["Chase Amazon (Fernando)", "2026-12-11", "2026-12-11", 50000],
+      ["Citi-Simplicity (Fernando)", "2026-12-11", "2026-12-11", 40000],
+      ["Discover Cash (Fernando)", "2026-12-10", "2026-12-08", 30000],
+      ["Monthly Home Expenses (Fernando)", "2026-12-10", "2026-12-08", 26142],
+    ].sort((a, b) => String(a[1]).localeCompare(String(b[1])) || Number(b[3]) - Number(a[3])));
+    expect(plan.filter((p) => p.paid).map((p) => p.name)).toEqual(["Misc (Fernando)"]);
+
+    const w = weekPlan({ today: "2026-12-10", accounts: [{ name: "BofA", balance_cents: 153667 }], savedDue: [], recurring: [], planned: plan });
+    expect(w.source).toBe("sheet");
+    expect(w.dueCents).toBe(146142);
+    expect(w.afterCents).toBe(153667 - 146142);
+    expect(w.out.filter((i) => i.late_from).map((i) => i.name)).toEqual(["Discover Cash (Fernando)", "Monthly Home Expenses (Fernando)"]);
+    expect(w.paid.map((i) => i.name)).toEqual(["Misc (Fernando)"]);
+  });
+
+  it("with the sheet as the plan: due out is the unpaid bills in the window, after = cash − due + pay, paid never counts", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            d: fc.integer({ min: -3, max: 27 }),
+            cents: fc.integer({ min: 100, max: 500_000 }),
+            kind: fc.constantFrom("bill" as const, "income" as const),
+            paid: fc.boolean(),
+          }),
+          { maxLength: 20 }
+        ),
+        fc.integer({ min: -50_000, max: 2_000_000 }),
+        fc.constantFrom(7, 14),
+        (xs, cash, days) => {
+          const today = "2026-12-10";
+          const planned = xs
+            .map((x, i) => {
+              const planned_on = addDays(today, x.d);
+              return { name: `L${i}`, planned_on, due_on: !x.paid && planned_on < today ? today : planned_on, amount_cents: x.cents, kind: x.kind, paid: x.paid };
+            })
+            .sort((a, b) => a.due_on.localeCompare(b.due_on));
+          const w = weekPlan({ today, accounts: [{ name: "C", balance_cents: cash }], savedDue: [], recurring: [], planned, days });
+          const end = addDays(today, days - 1);
+          const want = planned.filter((p) => !p.paid && p.kind === "bill" && p.due_on <= end).reduce((s, p) => s + p.amount_cents, 0);
+          expect(w.dueCents).toBe(want);
+          expect(w.afterCents).toBe(cash - w.dueCents + w.payCents);
+          for (const i of [...w.out, ...w.pay]) expect(planned.find((p) => p.name === i.name)!.paid).toBe(false);
+          expect(w.later.every((l) => l.next_on > end)).toBe(true);
+        }
+      ),
+      { numRuns: 300 }
+    );
+  });
+});

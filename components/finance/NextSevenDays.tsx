@@ -135,9 +135,25 @@ export function NextSevenDays({
                 ) : (
                   <ItemList items={plan.out} today={plan.today} />
                 )}
+                {plan.paid.filter((p) => p.kind === "bill").length > 0 && (
+                  <div className="mt-2 border-t border-stone-200 pt-1.5" data-testid="week-paid">
+                    <p className="text-[11px] text-stone-500">Already paid this week</p>
+                    <ul className="divide-y divide-stone-100">
+                      {plan.paid
+                        .filter((p) => p.kind === "bill")
+                        .map((p) => (
+                          <li key={`${p.name}-${p.due_on}-${p.amount_cents}`} className="flex justify-between gap-3 py-1 text-xs text-stone-500">
+                            <span className="truncate">✓ {p.name}</span>
+                            <span className="shrink-0 tabular-nums">{formatCents(p.amount_cents)}</span>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
                 <p className="pt-1.5 text-[11px] text-stone-500">
-                  Saved bills plus charges that repeat in your history. Card minimums count here once each card&apos;s due day and
-                  minimum are saved.
+                  {plan.source === "sheet"
+                    ? "From your cash-flow sheet: what it plans out of both checking accounts, minus what the bank already shows paid."
+                    : "Saved bills plus charges that repeat in your history. Card minimums count here once each card's due day and minimum are saved."}
                 </p>
               </>
             )}
@@ -234,9 +250,9 @@ function ItemList({ items, today }: { items: WeekItem[]; today: string }) {
           <MerchantAvatar name={d.name} size={28} />
           <span className="min-w-0 flex-1">
             <span className="block truncate text-sm text-stone-800">{d.name}</span>
-            <span className="block text-[11px] text-stone-500">
-              {when(today, d.due_on)}
-              {d.source === "recurring" ? " · repeats" : " · saved bill"}
+            <span className={`block text-[11px] ${d.late_from ? "text-red-500" : "text-stone-500"}`}>
+              {d.late_from ? `Late: was due ${shortDay(d.late_from)}` : when(today, d.due_on)}
+              {d.source === "recurring" ? " · repeats" : d.source === "sheet" ? "" : " · saved bill"}
             </span>
           </span>
           <span className={`shrink-0 text-sm tabular-nums ${d.kind === "income" ? FALLING_TEXT : "text-stone-800"}`}>

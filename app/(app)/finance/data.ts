@@ -8,7 +8,7 @@ import type { BreakdownTxn } from "@/components/finance/SpendingBreakdown";
 import type { OpenPurchase } from "@/components/finance/ReturnWindows";
 import { weekPlan } from "@/lib/finance/week";
 import { incomeSources, leftover, type IncomeRow } from "@/lib/finance/leftover";
-import { checkSection, parseSheet, sheetBillsDue, type BankAccount, type Section, type SheetPayload } from "@/lib/finance/sheet";
+import { checkSection, parseSheet, sheetPlan, type BankAccount, type Section, type SheetPayload } from "@/lib/finance/sheet";
 
 /** Which checking account each section of the cash-flow sheet ties to. */
 const SECTION_ACCOUNT: Record<Section, { institution: RegExp; lastFour: string }> = {
@@ -390,21 +390,21 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
         checks: (["fz", "ym"] as const).map((sec) => checkSection(sheetWeeks, sec, checkingTxnsRes.error ? null : sheetAccounts[sec], today)),
       }
     : null;
-  const savedPlusSheet = (days: number) => [
-    ...(billsDueRes.data ?? []),
-    ...(checkingTxnsRes.error ? [] : sheetBillsDue(sheetWeeks, today, addDays(today, days - 1), sheetAccounts)),
-  ];
+  // The sheet's plan from this week through four weeks out: the source of what's paid and what's due.
+  const planned = sheetRow && !checkingTxnsRes.error ? sheetPlan(sheetWeeks, today, addDays(today, 27), sheetAccounts) : null;
 
   const week = weekPlan({
     today,
     accounts: accountsRes.error ? null : cashAccounts,
-    savedDue: savedPlusSheet(7),
+    savedDue: billsDueRes.data ?? [],
+    planned,
     recurring,
   });
   const week14 = weekPlan({
     today,
     accounts: accountsRes.error ? null : cashAccounts,
-    savedDue: savedPlusSheet(14),
+    savedDue: billsDueRes.data ?? [],
+    planned,
     recurring,
     days: 14,
   });
