@@ -94,7 +94,7 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
           <>
             {showSummary && <Summary spent={householdSpentCents} limit={householdLimitCents} />}
 
-            <div className={chart ? "lg:grid lg:grid-cols-[220px_1fr] lg:items-start lg:gap-4" : ""}>
+            <div className={chart ? "lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-4" : ""}>
             {chart && <Card className="mb-3 p-4 lg:sticky lg:top-4 lg:mb-0">{chart}</Card>}
             <Card>
               <ul className="divide-y divide-stone-100">
