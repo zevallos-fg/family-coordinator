@@ -17,7 +17,9 @@ import { localDate, type AccountType, type NormalizedTxn } from "./normalize";
 const ALLOWED_HOST = /(^|\.)simplefin\.org$/i;
 const TIMEOUT_MS = 30_000;
 /** Bridge requests are limited to a 90-day window; ask for a little less. */
-export const MAX_WINDOW_DAYS = 89;
+// The bridge serves 90 days and counts the range in its own time zone, so 89
+// still came back "exceeds limit of 90 days and was capped". 85 leaves room.
+export const MAX_WINDOW_DAYS = 85;
 
 export class SimpleFinError extends Error {
   constructor(

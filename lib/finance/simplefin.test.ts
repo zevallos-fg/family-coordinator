@@ -70,7 +70,7 @@ describe("amounts and signs", () => {
 
 describe("sync start date", () => {
   it("always asks for the whole 90-day window", () => {
-    expect(syncStartDate("2026-12-10")).toBe("2026-09-12");
+    expect(syncStartDate("2026-12-10")).toBe("2026-09-16");
   });
 
   it("skips feed days the CSV history already covers, matching type and last four", () => {
