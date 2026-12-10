@@ -2,7 +2,7 @@ import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient, readAll } from "@/lib/finance/ui-server";
 import { buildCallPrompt, daysSinceCall, sortAgentPages, type WikiPage } from "@/lib/finance/call";
 import { MoneyCoach } from "@/components/finance/MoneyCoach";
-import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, nestGroups, shiftMonth, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
+import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, budgetSpendKeys, monthFromParam, monthStart, nestGroups, PARENT_ICON_KEY, shiftMonth, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
 import { GroupsSection, type GroupTxn } from "@/components/finance/GroupsSection";
@@ -10,9 +10,9 @@ import { NeedsReview } from "@/components/finance/NeedsReview";
 import { ChecksSection } from "@/components/finance/ChecksSection";
 import { AccountsSection } from "@/components/finance/AccountsSection";
 import { CashFlowCard } from "@/components/finance/CashFlowCard";
-import { UpcomingCard } from "@/components/finance/UpcomingCard";
 import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
-import { CashVsDemands, type Demand } from "@/components/finance/CashVsDemands";
+import { NextSevenDays } from "@/components/finance/NextSevenDays";
+import { weekPlan } from "@/lib/finance/week";
 import { ReturnWindows, type OpenPurchase } from "@/components/finance/ReturnWindows";
 import { CardUtilization } from "@/components/finance/CardUtilization";
 import { SpendHeader } from "@/components/finance/SpendHeader";
@@ -349,32 +349,39 @@ export default async function FinancePage({
   // Upcoming, totals, breakdown ----------------------------------------------
   const recurring = historyRes.error ? [] : detectRecurring((historyRes.data ?? []) as HistoryRow[], today);
   const live = rawAccounts.filter((a) => a.balance_cents !== null && a.status === "open");
-  const checkingLive = live.filter((a) => a.type === "depository").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
-  const cardsLive = live.filter((a) => a.type === "credit").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
-  const transfer = new Set(["card_payment", "not_spending", "investment", "pass_through", "ignored", "income"]);
+  // One definition of "spent" everywhere: the budget's household lines.
+  const counted = budgetSpendKeys(lines);
   const monthRows = (monthTxnsRes.data ?? []) as Array<GroupTxn & { group_key: string }>;
   const largest: BreakdownTxn[] = monthRows
-    .filter((t) => t.amount_cents > 0 && !transfer.has(t.group_key) && t.group_key !== "interest_fees")
+    .filter((t) => t.amount_cents > 0 && counted.has(t.group_key))
     .sort((a, b) => b.amount_cents - a.amount_cents)
     .slice(0, 3);
   const fees: BreakdownTxn[] = monthRows.filter((t) => t.group_key === "interest_fees" && t.amount_cents > 0).slice(0, 5);
-  const categorySpend = lines
-    .filter((l) => !l.is_excluded && l.spent_cents !== 0)
-    .map((l) => ({ key: l.key, label: l.label, spent_cents: l.spent_cents }));
+  const categorySpend = nestGroups(splitGroups(lines).household)
+    .map((e) =>
+      e.kind === "line"
+        ? { key: e.line.key, label: e.line.label, spent_cents: e.line.spent_cents }
+        : { key: PARENT_ICON_KEY[e.label] ?? e.label, label: e.label, spent_cents: e.spent_cents }
+    )
+    .filter((c) => c.spent_cents !== 0);
 
-  // Next 7 days: saved bills not yet paid, plus charges and paychecks that repeat in history.
-  const weekEnd = addDays(today, 6);
-  const saved: Demand[] = (billsDueRes.data ?? [])
-    .filter((b) => b.due_on && b.due_on >= today && b.due_on <= weekEnd && !b.paid && b.amount_cents)
-    .map((b) => ({ name: b.name ?? "Bill", due_on: b.due_on as string, amount_cents: b.amount_cents as number, kind: "bill" as const, source: "bill" as const }));
-  const near = (a: Demand, r: { amount_cents: number; next_on: string }) =>
-    Math.abs(a.amount_cents - r.amount_cents) <= Math.max(500, a.amount_cents * 0.1) &&
-    Math.abs(Date.parse(a.due_on) - Date.parse(r.next_on)) <= 3 * 86_400_000;
-  const repeating: Demand[] = recurring
-    .filter((r) => r.next_on >= today && r.next_on <= weekEnd)
-    .filter((r) => r.kind === "income" || !saved.some((b) => near(b, r)))
-    .map((r) => ({ name: r.name, due_on: r.next_on, amount_cents: r.amount_cents, kind: r.kind, source: "recurring" as const }));
-  const demands = [...saved, ...repeating].sort((a, b) => a.due_on.localeCompare(b.due_on) || b.amount_cents - a.amount_cents);
+  // Next 7 days: checking, saved bills, repeating charges and paychecks, as one plan.
+  const cashAccounts = live
+    .filter((a) => a.type === "depository")
+    .map((a) => ({ name: shortAccount.get(a.id) ?? a.name, balance_cents: a.balance_cents ?? 0 }));
+  const week = weekPlan({
+    today,
+    accounts: accountsRes.error ? null : cashAccounts,
+    savedDue: billsDueRes.data ?? [],
+    recurring,
+  });
+  const cardsWithBalance = debts.filter((d) => d.kind === "credit_card" && lastSnapshots[d.id]);
+  const cardDebt = cardsWithBalance.length
+    ? {
+        balanceCents: cardsWithBalance.reduce((s2, d) => s2 + lastSnapshots[d.id].balance_cents, 0),
+        cards: cardsWithBalance.filter((d) => lastSnapshots[d.id].balance_cents > 0).length,
+      }
+    : null;
 
   // Money agent: questions waiting, the weekly call -----------------------------
   const agent = sortAgentPages((wikiRes.data ?? []) as WikiPage[]);
@@ -406,7 +413,7 @@ export default async function FinancePage({
     agent
   );
 
-  const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today);
+  const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today, counted);
   const nextPay = recurring.find((r) => r.kind === "income" && r.next_on >= today) ?? null;
   const payDays = nextPay ? Math.round((Date.parse(nextPay.next_on) - Date.parse(today)) / 86_400_000) : null;
   const paydayLabel = nextPay ? (payDays === 0 ? "Payday today" : `Payday in ${payDays} day${payDays === 1 ? "" : "s"}`) : null;
@@ -424,7 +431,13 @@ export default async function FinancePage({
       </header>
 
       {month === currentMonth && !historyRes.error && !flowRes.error ? (
-        <SpendHeader {...series} paydayLabel={paydayLabel} inCents={flow.inCents} outCents={flow.outCents} />
+        <SpendHeader
+          {...series}
+          paydayLabel={paydayLabel}
+          inCents={flow.inCents}
+          outCents={flow.outCents}
+          budgetCents={splitGroups(lines).householdLimitCents}
+        />
       ) : (
         <CashFlowCard
           inCents={flow.inCents}
@@ -434,18 +447,13 @@ export default async function FinancePage({
         />
       )}
 
-      <CashVsDemands
-        cashCents={live.some((a) => a.type === "depository") ? checkingLive : null}
-        demands={demands}
-        today={today}
-        cardBalanceCents={cardsLive}
-        liveAccounts={live.length}
-      />
+      {historyRes.error && <p className="px-1 text-sm text-stone-500">{readError("history for repeating bills", historyRes.error)}</p>}
+      <NextSevenDays plan={week} cardDebt={cardDebt} />
 
       {purchasesRes.error && !isMissingRelation(purchasesRes.error) ? (
         <p className="px-1 text-sm text-stone-500">{readError("return windows", purchasesRes.error)}</p>
       ) : (
-        <ReturnWindows items={(purchasesRes.data ?? []) as OpenPurchase[]} today={today} />
+        (purchasesRes.data ?? []).length > 0 && <ReturnWindows items={(purchasesRes.data ?? []) as OpenPurchase[]} today={today} />
       )}
 
       {wikiRes.error ? (
@@ -459,14 +467,9 @@ export default async function FinancePage({
         />
       )}
 
-      {historyRes.error ? (
-        <p className="px-1 text-sm text-stone-500">{readError("history for upcoming bills", historyRes.error)}</p>
-      ) : (
-        <UpcomingCard items={recurring} checkingCents={live.some((a) => a.type === "depository") ? checkingLive : null} today={today} />
-      )}
-
       <GroupsSection
         lines={lines}
+        showSummary={month !== currentMonth || !!historyRes.error || !!flowRes.error}
         error={groupsError}
         month={month}
         prevParam={shiftMonth(month, -1).slice(0, 7)}

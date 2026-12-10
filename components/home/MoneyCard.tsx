@@ -3,7 +3,7 @@ import { PiggyBank } from "lucide-react";
 import { financeClient, readAll } from "@/lib/finance/ui-server";
 import { addDays } from "@/lib/finance/normalize";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
-import { dayLabel, formatCents, localDate, merchantName, monthStart, spendSeries, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
+import { budgetSpendKeys, dayLabel, formatCents, localDate, merchantName, monthStart, spendSeries, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { SpendHeader } from "@/components/finance/SpendHeader";
 import { MerchantAvatar } from "@/components/finance/icons";
 
@@ -59,6 +59,7 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
   const toSort = reviewRes.error ? 0 : reviewRes.count ?? 0;
 
   let budget: { spent: number; limit: number | null } | null = null;
+  let counted = new Set<string>();
   if (!groupsRes.error && !monthlyRes.error) {
     const spent = new Map((monthlyRes.data ?? []).map((m) => [m.group_key, m.spent_cents ?? 0]));
     const lines: GroupLine[] = (groupsRes.data ?? []).map((g) => ({
@@ -72,6 +73,7 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
     }));
     const { householdSpentCents, householdLimitCents } = splitGroups(lines);
     budget = { spent: householdSpentCents, limit: householdLimitCents };
+    counted = budgetSpendKeys(lines);
   }
   const left = budget?.limit != null ? budget.limit - budget.spent : null;
   const usedPct = budget?.limit ? Math.min(100, Math.round((budget.spent / budget.limit) * 100)) : 0;
@@ -81,7 +83,7 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
   const upcoming = recurring.filter((r) => r.kind === "bill").slice(0, 3);
   const pay = recurring.find((r) => r.kind === "income");
   const payDays = pay ? dayDiff(today, pay.next_on) : null;
-  const series = spendSeries(history as Array<FlowRow & { posted_on: string }>, month, today);
+  const series = spendSeries(history as Array<FlowRow & { posted_on: string }>, month, today, counted);
 
   return (
     <Link href="/finance" className="block space-y-3 rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-money">

@@ -60,9 +60,9 @@ function dbFail(step: string, error: { message?: string } | null): never {
 }
 
 /**
- * The first day to ask the bridge for: always the whole 90-day window. Rows are
- * upserted by id, so re-reading is harmless, and a bank linked later gets its
- * full history on its first sync instead of only the days since the last one.
+ * The first day to ask the bridge for: always the whole window (MAX_WINDOW_DAYS).
+ * Rows are upserted by id, so re-reading is harmless, and a bank linked later
+ * gets the window's history on its first sync, not only the days since the last.
  */
 export function syncStartDate(today: string): string {
   return addDays(today, -MAX_WINDOW_DAYS);

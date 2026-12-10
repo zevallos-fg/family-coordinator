@@ -26,6 +26,9 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
   const [, startTransition] = useTransition();
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [showImported, setShowImported] = useState(false);
+  const imported = accounts.filter((a) => a.imported);
+  const shown = showImported ? accounts : accounts.filter((a) => !a.imported);
   const now = new Date(nowIso);
   const failing = enrollments.filter((e) => e.status !== "active" || e.last_error);
   const connected = enrollments.length > 0;
@@ -79,7 +82,7 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
             <Empty>No accounts yet. Connect a bank below, or import a statement further down.</Empty>
           ) : (
             <ul className="divide-y divide-stone-100">
-              {accounts.map((a) => (
+              {shown.map((a) => (
                 <li key={a.id} className="px-4 py-3" data-testid={`account-${a.id}`} data-stale={a.is_stale ? "true" : "false"}>
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0">
@@ -104,6 +107,15 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
                 </li>
               ))}
             </ul>
+          )}
+          {imported.length > 0 && imported.length < accounts.length && (
+            <button
+              type="button"
+              onClick={() => setShowImported((v) => !v)}
+              className="w-full border-t border-stone-100 px-4 py-2 text-left text-xs text-stone-500"
+            >
+              {showImported ? "Hide CSV history accounts" : `${imported.length} CSV history accounts (older months from statements)`}
+            </button>
           )}
         </Card>
       )}
