@@ -417,6 +417,107 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "budget_categories",
+    description:
+      "The household's budget categories: each one's key, name, monthly limit, spent so far this month and what's left, plus the " +
+      "categories kept out of the budget (transfers, income, ignored). Use the names exactly when filing transactions or adding rules.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "find_transactions",
+    description:
+      "Search the family's bank and card transactions. Filter by text in the description (e.g. 'amazon'), date range, category " +
+      "(name or key), only ones that still need a category, or amount range. Newest first, up to 200. Amounts: positive is money " +
+      "out, negative is money in. Each row has an id to pass to file_transactions.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        text: { type: "string", description: "Words in the bank description, e.g. 'amazon', 'zelle renato'." },
+        from: { type: "string", description: "YYYY-MM-DD, inclusive." },
+        to: { type: "string", description: "YYYY-MM-DD, inclusive." },
+        category: { type: "string", description: "A category name or key from budget_categories." },
+        needs_category: { type: "boolean", description: "Only transactions not filed yet." },
+        min_amount: { type: "number", description: "Dollars, money out; e.g. 50." },
+        max_amount: { type: "number", description: "Dollars, money out." },
+        limit: { type: "integer", minimum: 1, maximum: 200 },
+      },
+    },
+  },
+  {
+    name: "file_transactions",
+    description:
+      "Put transactions in budget categories, as a person would in the app (a manual choice rules never override). Give up to 200 " +
+      "items of {id, category}, ids from find_transactions, category by name or key from budget_categories. 'Ignored' takes a " +
+      "transaction out of the budget and cash flow. Reports how many were filed and which failed, with why.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          maxItems: 200,
+          items: {
+            type: "object",
+            properties: { id: { type: "string" }, category: { type: "string" }, note: { type: "string" } },
+            required: ["id", "category"],
+          },
+        },
+      },
+      required: ["items"],
+    },
+  },
+  {
+    name: "add_money_rule",
+    description:
+      "Teach the app to file a merchant automatically from now on: transactions whose bank description contains match_text go to " +
+      "the category. Optional amount makes it exact (e.g. VENMO at 86.97 is AT&T). Runs the rules over unfiled and rule-filed " +
+      "transactions straight away; never overrides a person's choice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        match_text: { type: "string", description: "Text from the bank description, e.g. 'COTERIE'. Spacing doesn't matter." },
+        category: { type: "string" },
+        amount: { type: "number", description: "Dollars; only this exact amount matches." },
+        note: { type: "string" },
+      },
+      required: ["match_text", "category"],
+    },
+  },
+  {
+    name: "add_budget_category",
+    description:
+      "Add a budget category (e.g. 'Christmas 2026') or change a category's monthly limit. Give the name; give monthly_limit in " +
+      "dollars to set or change the limit, or 0 for none. An existing name is updated, not duplicated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        name: { type: "string" },
+        monthly_limit: { type: "number", description: "Dollars per month." },
+      },
+      required: ["name"],
+    },
+  },
+  {
+    name: "baby_log",
+    description:
+      "A child's raw log over the last N days (default 7, up to 31): every sleep, settling attempt, feed, diaper, note, medicine " +
+      "dose and growth entry, oldest first, with local start and end times, minutes, and the details recorded. Use it when the " +
+      "summary in sleep_patterns isn't enough, e.g. to study how feeds, awake windows and settling relate night by night. Report " +
+      "what the log shows and how much data it covers; these are observations, not medical advice.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: KID,
+        days: { type: "integer", minimum: 1, maximum: 31 },
+        kinds: {
+          type: "array",
+          items: { type: "string", enum: ["sleep", "settle", "feed", "diaper", "note", "medicine", "growth"] },
+          description: "Only these kinds; default all.",
+        },
+      },
+      required: ["kid"],
+    },
+  },
+  {
     name: "family_brief",
     description:
       "The family's current state in one read: each child's age, last-24h feeds/diapers/sleep, " +
@@ -1561,6 +1662,200 @@ export const HANDLERS: Record<string, Handler> = {
       due_day: dueDay,
       amount: money(amountCents) ?? "varies",
       autopay,
+    };
+  },
+
+  async budget_categories(db, _userId, familyId) {
+    const tz = await familyTz(db, familyId);
+    const month = `${localDate(Date.now(), tz).slice(0, 7)}-01`;
+    const [groups, spent] = await Promise.all([
+      db.select<{ key: string; label: string; is_excluded: boolean; is_household: boolean; monthly_limit_cents: number | null; sort: number }>(
+        "fin_groups",
+        `select=key,label,is_excluded,is_household,monthly_limit_cents,sort&family_id=eq.${familyId}&order=sort.asc`
+      ),
+      db.select<{ group_key: string; spent_cents: number }>(
+        "v_fin_monthly_by_group",
+        `select=group_key,spent_cents&family_id=eq.${familyId}&month=eq.${month}`
+      ),
+    ]);
+    const s = new Map(spent.map((x) => [x.group_key, Number(x.spent_cents ?? 0)]));
+    const budget = groups.filter((g) => !g.is_excluded);
+    return {
+      month: month.slice(0, 7),
+      categories: budget.map((g) => {
+        const used = s.get(g.key) ?? 0;
+        return {
+          key: g.key,
+          name: g.label,
+          in_household_budget: g.is_household,
+          monthly_limit: money(g.monthly_limit_cents) ?? "no limit",
+          spent_this_month: money(used) ?? "$0.00",
+          left: g.monthly_limit_cents ? money(g.monthly_limit_cents - used, { signed: true }) : null,
+        };
+      }),
+      outside_the_budget: groups.filter((g) => g.is_excluded).map((g) => ({ key: g.key, name: g.label })),
+    };
+  },
+
+  async find_transactions(db, _userId, familyId, args) {
+    const q: string[] = [
+      "select=id,posted_on,amount_cents,description,counterparty,status,group_key,account_id",
+      `family_id=eq.${familyId}`,
+    ];
+    const text = str(args, "text", false);
+    if (text) {
+      // Words in any order, spacing ignored: each word must appear.
+      for (const w of text.split(/\s+/).filter(Boolean).slice(0, 5)) {
+        q.push(`description=ilike.${encodeURIComponent(`*${w.replace(/[*,()]/g, "")}*`)}`);
+      }
+    }
+    const from = str(args, "from", false);
+    const to = str(args, "to", false);
+    if (from) q.push(`posted_on=gte.${isoDay(from, "from")}`);
+    if (to) q.push(`posted_on=lte.${isoDay(to, "to")}`);
+    if (args.needs_category === true) q.push("group_key=is.null");
+    const cat = str(args, "category", false);
+    if (cat) q.push(`group_key=eq.${(await resolveCategory(db, familyId, cat)).key}`);
+    if (args.min_amount !== undefined) q.push(`amount_cents=gte.${cents(() => dollarsToCents(args.min_amount, "min_amount"))}`);
+    if (args.max_amount !== undefined) q.push(`amount_cents=lte.${cents(() => dollarsToCents(args.max_amount, "max_amount"))}`);
+    const limit = Number.isInteger(args.limit) ? Math.min(200, Math.max(1, args.limit as number)) : 50;
+    q.push("order=posted_on.desc,id.asc", `limit=${limit}`);
+    const [rows, accounts, groups] = await Promise.all([
+      db.select<{ id: string; posted_on: string; amount_cents: number; description: string; counterparty: string | null; status: string; group_key: string | null; account_id: string }>(
+        "fin_transactions",
+        q.join("&")
+      ),
+      db.select<{ id: string; name: string; last_four: string | null }>("fin_accounts", `select=id,name,last_four&family_id=eq.${familyId}`),
+      db.select<{ key: string; label: string }>("fin_groups", `select=key,label&family_id=eq.${familyId}`),
+    ]);
+    const acct = new Map(accounts.map((a) => [a.id, `${a.name.replace(/\s*-\s*\d{3,4}\s*\(\d{3,4}\)\s*$/, "")}${a.last_four ? ` ••${a.last_four}` : ""}`]));
+    const label = new Map(groups.map((g) => [g.key, g.label]));
+    return {
+      count: rows.length,
+      more_may_exist: rows.length === limit,
+      transactions: rows.map((r) => ({
+        id: r.id,
+        date: r.posted_on,
+        description: r.description.replace(/\s+/g, " ").trim(),
+        merchant: r.counterparty ?? undefined,
+        amount: money(Math.abs(r.amount_cents)),
+        direction: r.amount_cents < 0 ? "money in" : "money out",
+        pending: r.status === "pending" || undefined,
+        account: acct.get(r.account_id),
+        category: r.group_key ? label.get(r.group_key) ?? r.group_key : "needs a category",
+      })),
+    };
+  },
+
+  async file_transactions(db, _userId, familyId, args) {
+    const items = args.items;
+    if (!Array.isArray(items) || items.length === 0) throw new ToolError("items is required: [{id, category}, ...]");
+    if (items.length > 200) throw new ToolError("at most 200 items at a time");
+    const cache = new Map<string, { key: string; label: string }>();
+    const filed: Array<{ id: string; category: string }> = [];
+    const failed: Array<{ id: string; reason: string }> = [];
+    for (const raw of items as Array<Record<string, unknown>>) {
+      const id = typeof raw?.id === "string" ? raw.id.trim() : "";
+      const catName = typeof raw?.category === "string" ? raw.category.trim() : "";
+      if (!UUID.test(id)) {
+        failed.push({ id, reason: "not a transaction id from find_transactions" });
+        continue;
+      }
+      try {
+        let cat = cache.get(catName.toLowerCase());
+        if (!cat) {
+          cat = await resolveCategory(db, familyId, catName);
+          cache.set(catName.toLowerCase(), cat);
+        }
+        await db.rpc("fn_fin_set_group", { p_txn_id: id, p_group_key: cat.key });
+        filed.push({ id, category: cat.label });
+      } catch (e) {
+        failed.push({ id, reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { filed: filed.length, failed, by_category: countBy(filed.map((f) => f.category)) };
+  },
+
+  async add_money_rule(db, _userId, familyId, args) {
+    const match = str(args, "match_text").replace(/\s+/g, " ");
+    if (match.length < 3) throw new ToolError("match_text needs at least 3 characters, or it would match too much");
+    const cat = await resolveCategory(db, familyId, str(args, "category"));
+    const amount = args.amount === undefined || args.amount === null ? null : cents(() => dollarsToCents(args.amount, "amount"));
+    const existing = await db.select<{ id: string; group_key: string; amount_cents: number | null }>(
+      "fin_rules",
+      `select=id,group_key,amount_cents&family_id=eq.${familyId}&match_text=ilike.${encodeURIComponent(match.replace(/[*,()]/g, ""))}`
+    );
+    const same = existing.find((r) => (r.amount_cents ?? null) === amount);
+    if (same) {
+      if (same.group_key !== cat.key) await db.update("fin_rules", `id=eq.${same.id}`, { group_key: cat.key });
+    } else {
+      await db.insert("fin_rules", {
+        family_id: familyId,
+        priority: amount === null ? 100 : 90,
+        match_text: match,
+        amount_cents: amount,
+        group_key: cat.key,
+        note: str(args, "note", false) || "added from chat",
+      });
+    }
+    const changed = await db.rpc<number>("fn_fin_apply_rules", { p_family_id: familyId });
+    return { rule: { match_text: match, amount: money(amount) ?? "any", category: cat.label }, updated: !!same, transactions_refiled: changed };
+  },
+
+  async add_budget_category(db, _userId, familyId, args) {
+    const name = str(args, "name");
+    if (name.length > 40) throw new ToolError("name must be 40 characters or fewer");
+    const limit = args.monthly_limit === undefined || args.monthly_limit === null ? undefined : cents(() => dollarsToCents(args.monthly_limit, "monthly_limit"));
+    const groups = await db.select<{ key: string; label: string; sort: number }>("fin_groups", `select=key,label,sort&family_id=eq.${familyId}`);
+    const hit = groups.find((g) => g.label.toLowerCase() === name.toLowerCase() || g.key === name.toLowerCase());
+    if (hit) {
+      if (limit === undefined) return { category: hit.label, key: hit.key, note: "already exists; give monthly_limit to change its limit" };
+      await db.update("fin_groups", `family_id=eq.${familyId}&key=eq.${hit.key}`, { monthly_limit_cents: limit || null });
+      return { category: hit.label, key: hit.key, monthly_limit: money(limit || null) ?? "no limit", updated: true };
+    }
+    const key = name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 40) || "category";
+    if (groups.some((g) => g.key === key)) throw new ToolError(`a category with key ${key} already exists`);
+    const sort = Math.max(0, ...groups.filter((g) => g.sort < 140).map((g) => g.sort)) + 1;
+    await db.insert("fin_groups", {
+      family_id: familyId,
+      key,
+      label: name,
+      is_household: true,
+      is_excluded: false,
+      sort,
+      monthly_limit_cents: limit || null,
+    });
+    return { category: name, key, monthly_limit: money(limit || null) ?? "no limit", created: true };
+  },
+
+  async baby_log(db, _userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const days = Number.isInteger(args.days) ? Math.min(31, Math.max(1, args.days as number)) : 7;
+    const tz = await familyTz(db, familyId);
+    const KINDS = ["sleep", "settle", "feed", "diaper", "note", "medicine", "growth"];
+    const kinds = Array.isArray(args.kinds) && args.kinds.length ? (args.kinds as unknown[]).map(String).filter((k) => KINDS.includes(k)) : KINDS;
+    if (kinds.length === 0) throw new ToolError(`kinds must be any of: ${KINDS.join(", ")}`);
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const rows = await db.select<{ event_type: string; started_at: string; ended_at: string | null; payload: unknown }>(
+      "baby_events",
+      `select=event_type,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=in.(${kinds.join(",")})` +
+        `&started_at=gte.${encodeURIComponent(since)}&order=started_at.asc&limit=1000`
+    );
+    const local = (iso: string) =>
+      new Date(iso).toLocaleString("en-US", { timeZone: tz, month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+    return {
+      kid: kid.name,
+      days,
+      time_zone: tz,
+      count: rows.length,
+      truncated: rows.length === 1000 ? "Only the first 1,000 entries; ask for fewer days or kinds." : undefined,
+      entries: rows.map((r) => ({
+        kind: r.event_type,
+        start: local(r.started_at),
+        end: r.ended_at ? local(r.ended_at) : undefined,
+        minutes: r.ended_at ? Math.round((Date.parse(r.ended_at) - Date.parse(r.started_at)) / 60000) : undefined,
+        details: r.payload && typeof r.payload === "object" && Object.keys(r.payload as object).length ? r.payload : undefined,
+      })),
     };
   },
 
@@ -2756,6 +3051,29 @@ async function findDoneTarget(
     matches: matches.slice(0, 10),
     note: "More than one item matches, so nothing was marked done. Ask which one, then call again with its id.",
   };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isoDay(v: string, field: string): string {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new ToolError(`${field} must be YYYY-MM-DD`);
+  return v;
+}
+
+function countBy(xs: string[]): Record<string, number> {
+  const out: Record<string, number> = {};
+  for (const x of xs) out[x] = (out[x] ?? 0) + 1;
+  return out;
+}
+
+/** A budget category by its name or key, case-insensitive; lists the choices when it isn't one. */
+async function resolveCategory(db: UserClient, familyId: string, nameOrKey: string): Promise<{ key: string; label: string }> {
+  const wanted = nameOrKey.trim().toLowerCase();
+  if (!wanted) throw new ToolError("category is required");
+  const groups = await db.select<{ key: string; label: string }>("fin_groups", `select=key,label&family_id=eq.${familyId}&order=sort.asc`);
+  const hit = groups.find((g) => g.key === wanted || g.label.toLowerCase() === wanted);
+  if (!hit) throw new ToolError(`"${nameOrKey}" isn't a category. Choose one of: ${groups.map((g) => g.label).join(", ")}`);
+  return hit;
 }
 
 async function familyTz(db: UserClient, familyId: string): Promise<string> {

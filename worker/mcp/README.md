@@ -56,6 +56,16 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 ## Tools
 
+### Money and baby-log tools (Dec 2026)
+
+- `budget_categories`, `find_transactions` (search by text, dates, category, unfiled, amount; reads only).
+- `file_transactions`: up to 200 `{id, category}` at once, through `fn_fin_set_group` (the same
+  manual choice the app makes; SECURITY INVOKER, so RLS binds it to the caller).
+- `add_money_rule`: inserts or re-points a `fin_rules` row, then calls `fn_fin_apply_rules`
+  (which checks the caller's family membership itself). Never overrides a manual choice.
+- `add_budget_category`: insert a `fin_groups` row, or PATCH one category's monthly limit.
+- `baby_log`: raw `baby_events` for one child over up to 31 days (reads only).
+
 Append-only, with two exceptions. `mark_done` calls the same two RPCs the Now
 screen's tick calls (`fn_chore_done`, `fn_task_done`), which update a chore's
 last-done date or a task's status. Both are SECURITY INVOKER, so RLS binds them to
