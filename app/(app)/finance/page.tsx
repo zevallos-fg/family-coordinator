@@ -11,6 +11,7 @@ import { CashFlowCard } from "@/components/finance/CashFlowCard";
 import { UpcomingCard } from "@/components/finance/UpcomingCard";
 import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
 import { AccountTotals } from "@/components/finance/AccountTotals";
+import { CardUtilization } from "@/components/finance/CardUtilization";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
 import { addDays } from "@/lib/finance/normalize";
 import Link from "next/link";
@@ -391,6 +392,8 @@ export default async function FinancePage({
           today={today}
         />
       )}
+
+      <CardUtilization debts={debts} lastSnapshots={lastSnapshots} />
 
       <DebtSection
         summary={summaryRes.data?.[0] ?? null}
