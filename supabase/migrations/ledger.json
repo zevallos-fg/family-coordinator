@@ -76,6 +76,10 @@
     {
       "version": "20261210050000",
       "name": "finance_rules_spacing"
+    },
+    {
+      "version": "20261210060000",
+      "name": "purchases_and_wiki"
     }
   ]
 }

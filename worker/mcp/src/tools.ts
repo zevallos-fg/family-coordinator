@@ -518,6 +518,104 @@ export const TOOL_DEFINITIONS = [
     },
   },
   {
+    name: "save_purchases",
+    description:
+      "Save items bought online (Amazon first) from order, shipping and delivery emails, each with the date its return window " +
+      "closes. Use the return-by date the email or order page states; if none is stated, use 30 days after delivery (or after " +
+      "the order date if not delivered yet) and set return_by_estimated true. The same item from the same order updates the " +
+      "existing row (e.g. a delivery date arriving later). Optionally give category (a budget category name) and the matching " +
+      "transaction_id from find_transactions. Up to 100 items.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        items: {
+          type: "array",
+          maxItems: 100,
+          items: {
+            type: "object",
+            properties: {
+              merchant: { type: "string", description: "Defaults to Amazon." },
+              order_number: { type: "string" },
+              item: { type: "string", description: "Short item name." },
+              amount: { type: "number", description: "Dollars, the item's price incl. tax if known." },
+              ordered_on: { type: "string", description: "YYYY-MM-DD" },
+              delivered_on: { type: "string", description: "YYYY-MM-DD" },
+              return_by: { type: "string", description: "YYYY-MM-DD" },
+              return_by_estimated: { type: "boolean" },
+              category: { type: "string" },
+              transaction_id: { type: "string" },
+              note: { type: "string" },
+            },
+            required: ["item"],
+          },
+        },
+      },
+      required: ["items"],
+    },
+  },
+  {
+    name: "returns_due",
+    description:
+      "Items whose return window is still open (or being returned), soonest first, with days left and money at stake; also any " +
+      "that closed in the last 7 days. Use it for 'what can we still return?' and to remind before a window shuts.",
+    inputSchema: { type: "object", properties: { within_days: { type: "integer", minimum: 1, maximum: 120, description: "Default 30." } } },
+  },
+  {
+    name: "update_purchase",
+    description: "Change an item's status: open, returning (sent back), returned, refunded, kept. Give its id from returns_due.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        status: { type: "string", enum: ["open", "returning", "returned", "refunded", "kept"] },
+        note: { type: "string" },
+      },
+      required: ["id", "status"],
+    },
+  },
+  {
+    name: "wiki_index",
+    description:
+      "The family wiki: every page (goals, habits, routines, preferences, people, principles, plans, topics) with its title, kind, " +
+      "when it last changed, and the pages it links to and from. Read this at the start of any conversation where knowing the " +
+      "family's goals, habits or preferences would change your answer, then wiki_read the pages that matter.",
+    inputSchema: { type: "object", properties: { kind: { type: "string" } } },
+  },
+  {
+    name: "wiki_read",
+    description:
+      "Read wiki pages in full: by slug (one or several), or by searching titles and text. Returns each page's Markdown, version, " +
+      "who wrote it and when, and the pages linking to it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slugs: { type: "array", items: { type: "string" }, maxItems: 10 },
+        query: { type: "string" },
+      },
+    },
+  },
+  {
+    name: "wiki_write",
+    description:
+      "Create or update a wiki page. Write the WHOLE page in Markdown (read it first with wiki_read when it exists); it becomes " +
+      "the new version and the old one is kept. Link related pages with [[slug]]. Use it for what should shape future answers: " +
+      "goals with targets and dates, habits being built or broken, routines, preferences, how a person likes things done, and " +
+      "lessons learned. Keep facts that change often (balances, sizes) in their own tools, and only reference them here. " +
+      "status 'retired' keeps a page's history but drops it from the active set.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        slug: { type: "string", description: "lowercase-with-dashes, e.g. 'goal-q1-2027-debt'." },
+        title: { type: "string" },
+        kind: { type: "string", enum: ["goal", "habit", "routine", "preference", "person", "principle", "plan", "topic"] },
+        body: { type: "string", description: "The whole page, Markdown." },
+        change_note: { type: "string", description: "One line: what changed and why." },
+        status: { type: "string", enum: ["active", "retired"] },
+      },
+      required: ["slug", "title", "kind", "body"],
+    },
+  },
+  {
     name: "family_brief",
     description:
       "The family's current state in one read: each child's age, last-24h feeds/diapers/sleep, " +
@@ -1857,6 +1955,191 @@ export const HANDLERS: Record<string, Handler> = {
         details: r.payload && typeof r.payload === "object" && Object.keys(r.payload as object).length ? r.payload : undefined,
       })),
     };
+  },
+
+  async save_purchases(db, _userId, familyId, args) {
+    const items = args.items;
+    if (!Array.isArray(items) || items.length === 0) throw new ToolError("items is required");
+    if (items.length > 100) throw new ToolError("at most 100 items at a time");
+    const catCache = new Map<string, string>();
+    let created = 0;
+    let updated = 0;
+    const failed: Array<{ item: string; reason: string }> = [];
+    for (const raw of items as Array<Record<string, unknown>>) {
+      const item = typeof raw?.item === "string" ? raw.item.trim().slice(0, 200) : "";
+      try {
+        if (!item) throw new ToolError("item is required");
+        const day = (k: string) => {
+          const v = typeof raw[k] === "string" ? (raw[k] as string).trim() : "";
+          return v ? isoDay(v, k) : null;
+        };
+        let groupKey: string | null = null;
+        if (typeof raw.category === "string" && raw.category.trim()) {
+          const c = raw.category.trim().toLowerCase();
+          if (!catCache.has(c)) catCache.set(c, (await resolveCategory(db, familyId, raw.category)).key);
+          groupKey = catCache.get(c)!;
+        }
+        const txn = typeof raw.transaction_id === "string" && UUID.test(raw.transaction_id) ? raw.transaction_id : null;
+        const row: Record<string, unknown> = {
+          merchant: typeof raw.merchant === "string" && raw.merchant.trim() ? raw.merchant.trim().slice(0, 60) : "Amazon",
+          order_number: typeof raw.order_number === "string" && raw.order_number.trim() ? raw.order_number.trim().slice(0, 60) : null,
+          item,
+        };
+        const patch: Record<string, unknown> = {};
+        if (raw.amount !== undefined && raw.amount !== null) patch.amount_cents = cents(() => dollarsToCents(raw.amount, "amount"));
+        for (const k of ["ordered_on", "delivered_on", "return_by"]) {
+          const v = day(k);
+          if (v) patch[k] = v;
+        }
+        if (typeof raw.return_by_estimated === "boolean") patch.return_by_estimated = raw.return_by_estimated;
+        if (groupKey) patch.group_key = groupKey;
+        if (txn) patch.transaction_id = txn;
+        if (typeof raw.note === "string" && raw.note.trim()) patch.note = raw.note.trim().slice(0, 300);
+        const q =
+          `select=id&family_id=eq.${familyId}&item=ilike.${encodeURIComponent(item.replace(/[*,()]/g, ""))}` +
+          (row.order_number ? `&order_number=eq.${encodeURIComponent(row.order_number as string)}` : "&order_number=is.null");
+        const existing = await db.select<{ id: string }>("fin_purchases", q);
+        if (existing.length) {
+          if (Object.keys(patch).length) await db.update("fin_purchases", `id=eq.${existing[0].id}`, { ...patch, updated_at: new Date().toISOString() });
+          updated++;
+        } else {
+          await db.insert("fin_purchases", { family_id: familyId, ...row, ...patch });
+          created++;
+        }
+      } catch (e) {
+        failed.push({ item, reason: e instanceof Error ? e.message : String(e) });
+      }
+    }
+    return { created, updated, failed };
+  },
+
+  async returns_due(db, _userId, familyId, args) {
+    const tz = await familyTz(db, familyId);
+    const today = localDate(Date.now(), tz);
+    const within = Number.isInteger(args.within_days) ? Math.min(120, Math.max(1, args.within_days as number)) : 30;
+    const rows = await db.select<{
+      id: string; merchant: string; order_number: string | null; item: string; amount_cents: number | null;
+      ordered_on: string | null; delivered_on: string | null; return_by: string | null; return_by_estimated: boolean; status: string;
+    }>(
+      "fin_purchases",
+      `select=id,merchant,order_number,item,amount_cents,ordered_on,delivered_on,return_by,return_by_estimated,status` +
+        `&family_id=eq.${familyId}&status=in.(open,returning)&return_by=not.is.null&order=return_by.asc&limit=500`
+    );
+    const days = (d: string) => Math.round((Date.parse(d) - Date.parse(today)) / 86_400_000);
+    const open = rows.filter((r) => days(r.return_by!) >= 0 && days(r.return_by!) <= within);
+    const lapsed = rows.filter((r) => days(r.return_by!) < 0 && days(r.return_by!) >= -7);
+    const view = (r: (typeof rows)[number]) => ({
+      id: r.id,
+      item: r.item,
+      merchant: r.merchant,
+      order_number: r.order_number ?? undefined,
+      amount: money(r.amount_cents),
+      return_by: r.return_by,
+      days_left: days(r.return_by!),
+      estimated: r.return_by_estimated || undefined,
+      status: r.status,
+    });
+    const sum = (xs: typeof rows) => xs.reduce((a, r) => a + Number(r.amount_cents ?? 0), 0);
+    return {
+      today,
+      open_windows: open.map(view),
+      at_stake: money(sum(open)) ?? "$0.00",
+      closing_within_7_days: open.filter((r) => days(r.return_by!) <= 7).length,
+      closed_in_last_7_days: lapsed.map(view),
+    };
+  },
+
+  async update_purchase(db, _userId, familyId, args) {
+    const id = str(args, "id");
+    if (!UUID.test(id)) throw new ToolError("id must be a purchase id from returns_due");
+    const status = oneOf(args, "status", ["open", "returning", "returned", "refunded", "kept"]);
+    const patch: Record<string, unknown> = { status, updated_at: new Date().toISOString() };
+    const note = str(args, "note", false);
+    if (note) patch.note = note.slice(0, 300);
+    const rows = await db.update<{ item: string }>("fin_purchases", `id=eq.${id}&family_id=eq.${familyId}`, patch);
+    if (!rows.length) throw new ToolError("no purchase with that id in this family");
+    return { item: rows[0].item, status };
+  },
+
+  async wiki_index(db, _userId, familyId, args) {
+    const kind = str(args, "kind", false);
+    const [pages, links] = await Promise.all([
+      db.select<{ slug: string; title: string; kind: string; status: string; version: number; created_at: string; links: string[] }>(
+        "v_memory_pages_current",
+        `select=slug,title,kind,status,version,created_at,links&family_id=eq.${familyId}&status=eq.active` +
+          (kind ? `&kind=eq.${encodeURIComponent(kind)}` : "") +
+          "&order=kind.asc,slug.asc"
+      ),
+      db.select<{ from_slug: string; to_slug: string }>("v_memory_page_links", `select=from_slug,to_slug&family_id=eq.${familyId}`),
+    ]);
+    const known = new Set(pages.map((p) => p.slug));
+    return {
+      count: pages.length,
+      pages: pages.map((p) => ({
+        slug: p.slug,
+        title: p.title,
+        kind: p.kind,
+        version: p.version,
+        updated: p.created_at.slice(0, 10),
+        links_to: p.links,
+        linked_from: links.filter((l) => l.to_slug === p.slug).map((l) => l.from_slug),
+      })),
+      missing_pages: [...new Set(links.map((l) => l.to_slug).filter((s) => !known.has(s)))],
+    };
+  },
+
+  async wiki_read(db, _userId, familyId, args) {
+    const slugs = Array.isArray(args.slugs) ? (args.slugs as unknown[]).map(String).filter((x) => /^[a-z0-9-]{1,80}$/.test(x)).slice(0, 10) : [];
+    const query = str(args, "query", false).replace(/[*,()]/g, " ").trim();
+    if (!slugs.length && !query) throw new ToolError("give slugs or a query");
+    let q = `select=slug,title,kind,status,body,links,version,written_by,created_at,change_note&family_id=eq.${familyId}`;
+    if (slugs.length) q += `&slug=in.(${slugs.join(",")})`;
+    else q += `&or=(title.ilike.*${encodeURIComponent(query)}*,body.ilike.*${encodeURIComponent(query)}*)&limit=10`;
+    const [pages, links] = await Promise.all([
+      db.select<{ slug: string; title: string; kind: string; status: string; body: string; links: string[]; version: number; written_by: string; created_at: string; change_note: string | null }>(
+        "v_memory_pages_current",
+        q
+      ),
+      db.select<{ from_slug: string; to_slug: string }>("v_memory_page_links", `select=from_slug,to_slug&family_id=eq.${familyId}`),
+    ]);
+    if (!pages.length) return { pages: [], note: slugs.length ? `no page with slug ${slugs.join(", ")}` : `nothing matches "${query}"` };
+    return {
+      pages: pages.map((p) => ({
+        ...p,
+        updated: p.created_at,
+        linked_from: links.filter((l) => l.to_slug === p.slug).map((l) => l.from_slug),
+      })),
+    };
+  },
+
+  async wiki_write(db, _userId, familyId, args) {
+    const slug = str(args, "slug").toLowerCase();
+    if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(slug)) throw new ToolError("slug must be lowercase letters, digits and dashes, e.g. goal-q1-2027-debt");
+    const title = str(args, "title").slice(0, 120);
+    const kind = oneOf(args, "kind", ["goal", "habit", "routine", "preference", "person", "principle", "plan", "topic"]);
+    const body = str(args, "body");
+    if (body.length > 20000) throw new ToolError("body is over 20,000 characters; split it into linked pages");
+    const status = args.status === "retired" ? "retired" : "active";
+    const links = [...new Set([...body.matchAll(/\[\[([a-z0-9][a-z0-9-]{0,79})\]\]/g)].map((m) => m[1]))].filter((l) => l !== slug);
+    const prev = await db.select<{ version: number; body: string }>(
+      "memory_pages",
+      `select=version,body&family_id=eq.${familyId}&slug=eq.${slug}&order=version.desc&limit=1`
+    );
+    if (prev.length && prev[0].body === body && status === "active") return { slug, version: prev[0].version, unchanged: true };
+    const version = (prev[0]?.version ?? 0) + 1;
+    await db.insert("memory_pages", {
+      family_id: familyId,
+      slug,
+      title,
+      kind,
+      status,
+      body,
+      links,
+      version,
+      change_note: str(args, "change_note", false).slice(0, 300) || null,
+      written_by: WRITTEN_BY,
+    });
+    return { slug, version, created: version === 1, links };
   },
 
   async family_brief(db, _userId, familyId) {

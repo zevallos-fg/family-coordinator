@@ -22,7 +22,7 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
   const today = localDate(now);
   const month = monthStart(now);
 
-  const [groupsRes, monthlyRes, historyRes, recentRes, reviewRes] = await Promise.all([
+  const [groupsRes, monthlyRes, historyRes, recentRes, reviewRes, returnsRes] = await Promise.all([
     supabase
       .from("fin_groups")
       .select("key, label, is_household, is_excluded, monthly_limit_cents, sort")
@@ -46,6 +46,14 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
       .order("created_at", { ascending: false })
       .limit(4),
     supabase.from("fin_transactions").select("id", { count: "exact", head: true }).eq("family_id", familyId).is("group_key", null),
+    supabase
+      .from("fin_purchases")
+      .select("amount_cents, return_by")
+      .eq("family_id", familyId)
+      .eq("status", "open")
+      .gte("return_by", today)
+      .lte("return_by", addDays(today, 7))
+      .limit(100),
   ]);
 
   const toSort = reviewRes.error ? 0 : reviewRes.count ?? 0;
@@ -92,6 +100,13 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
           paydayLabel={payDays === null ? null : payDays <= 0 ? "Payday today" : `Payday in ${payDays} day${payDays === 1 ? "" : "s"}`}
           compact
         />
+      )}
+
+      {!returnsRes.error && (returnsRes.data ?? []).length > 0 && (
+        <span className="block rounded-xl bg-red-500/10 px-3 py-2 text-xs text-red-500">
+          {(returnsRes.data ?? []).length} return window{(returnsRes.data ?? []).length === 1 ? "" : "s"} close this week ·{" "}
+          {formatCents((returnsRes.data ?? []).reduce((s, r) => s + (r.amount_cents ?? 0), 0), { whole: true })} could come back
+        </span>
       )}
 
       {budget && budget.limit != null && left != null && (
