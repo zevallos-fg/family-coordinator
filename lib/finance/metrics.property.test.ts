@@ -263,3 +263,103 @@ describe("next 7 days", () => {
     );
   });
 });
+
+import { incomeSources, leftover } from "./leftover";
+import { occurrences, stepCadence } from "./week";
+
+describe("month-end left over", () => {
+  const sourceArb = fc.array(
+    fc.record({ name: fc.constantFrom("Nubank", "Truist Pay", "Bonus"), expectedCents: fc.integer({ min: 0, max: 1_500_000 }), receivedCents: fc.integer({ min: 0, max: 1_500_000 }) }),
+    { maxLength: 3 }
+  );
+
+  it("left over = plan − overspending, plan = pay − every limit", () => {
+    fc.assert(
+      fc.property(groupsArb, fc.array(rowArb, { maxLength: 60 }), sourceArb, fc.integer({ min: 0, max: 500_000 }), (groups, rows, income, extra) => {
+        const lines = linesFromRows(groups, rows, "2026-12-31");
+        const l = leftover(lines, income, extra);
+        expect(l.plannedCents).toBe(l.incomeCents - l.limitsCents);
+        expect(l.leftoverCents).toBe(l.plannedCents - l.bitesCents);
+        expect(l.bitesCents).toBe(l.bites.reduce((s, b) => s + b.overCents, 0));
+        expect(l.bites.every((b) => b.overCents > 0)).toBe(true);
+        expect(l.onTrack).toBeLessThanOrEqual(l.withLimit);
+        expect(l.payStillComingCents).toBeGreaterThanOrEqual(0);
+        expect(l.budgetLeftCents).toBeGreaterThanOrEqual(0);
+      }),
+      RUNS
+    );
+  });
+
+  it("spending more in any category never raises left over, and going over takes it off dollar for dollar", () => {
+    fc.assert(
+      fc.property(groupsArb, fc.array(rowArb, { maxLength: 40 }), sourceArb, fc.nat({ max: 21 }), fc.integer({ min: 1, max: 200_000 }), (groups, rows, income, idx, more) => {
+        const lines = linesFromRows(groups, rows, "2026-12-31");
+        const live = lines.filter((l) => !l.is_excluded);
+        if (live.length === 0) return;
+        const target = live[idx % live.length];
+        const before = leftover(lines, income, 0);
+        const after = leftover(lines.map((l) => (l.key === target.key ? { ...l, spent_cents: l.spent_cents + more } : l)), income, 0);
+        expect(after.leftoverCents).toBeLessThanOrEqual(before.leftoverCents);
+        const cap = target.limit_cents ?? 0;
+        const overBefore = Math.max(0, target.spent_cents - cap);
+        const overAfter = Math.max(0, target.spent_cents + more - cap);
+        expect(before.leftoverCents - after.leftoverCents).toBe(overAfter - overBefore);
+      }),
+      RUNS
+    );
+  });
+
+  it("pay by source: last month is the expectation, this month is what's in; only the Income category is pay", () => {
+    const rows = [
+      { posted_on: "2026-11-13", amount_cents: -582372, group_key: "income", description: "NU NORTH AMERICA DES:PAYROLL", counterparty: null },
+      { posted_on: "2026-11-25", amount_cents: -585231, group_key: "income", description: "NU NORTH AMERICA DES:PAYROLL", counterparty: null },
+      { posted_on: "2026-12-12", amount_cents: -585000, group_key: "income", description: "NU NORTH AMERICA DES:PAYROLL", counterparty: null },
+      { posted_on: "2026-12-09", amount_cents: -200000, group_key: "misc_income", description: "PURCH RTN DELISA SKEET", counterparty: null },
+      { posted_on: "2026-10-30", amount_cents: -528228, group_key: "income", description: "NU NORTH AMERICA DES:PAYROLL", counterparty: null },
+    ];
+    const s = incomeSources(rows, "2026-12-01");
+    expect(s).toHaveLength(1);
+    expect(s[0].expectedCents).toBe(582372 + 585231);
+    expect(s[0].receivedCents).toBe(585000);
+  });
+});
+
+describe("two weeks ahead", () => {
+  it("repeats land every cadence step inside the window, and a month step keeps the day or the month's last day", () => {
+    expect(stepCadence("2026-01-31", "monthly")).toBe("2026-02-28");
+    expect(stepCadence("2026-12-15", "monthly")).toBe("2027-01-15");
+    fc.assert(
+      fc.property(fc.constantFrom("weekly" as const, "biweekly" as const, "monthly" as const), fc.integer({ min: 0, max: 13 }), (cadence, d) => {
+        const item: RecurringItem = { name: "x", kind: "bill", amount_cents: 100, cadence, last_on: "2026-11-01", next_on: addDays("2026-12-10", d), count: 3, group_key: null };
+        const end = addDays("2026-12-10", 13);
+        const occ = occurrences(item, end);
+        expect(occ[0]).toBe(item.next_on);
+        expect(occ.every((x) => x <= end)).toBe(true);
+        for (let i = 1; i < occ.length; i++) expect(occ[i]).toBe(stepCadence(occ[i - 1], cadence));
+        expect(stepCadence(occ[occ.length - 1], cadence) > end).toBe(true);
+      }),
+      RUNS
+    );
+  });
+
+  it("the 2-week plan covers 14 days and contains everything the 1-week plan does", () => {
+    const TODAY = "2026-12-10";
+    fc.assert(
+      fc.property(
+        fc.array(fc.record({ kind: fc.constantFrom("bill" as const, "income" as const), amount: fc.integer({ min: 100, max: 400_000 }), d: fc.integer({ min: 0, max: 30 }), cadence: fc.constantFrom("weekly" as const, "biweekly" as const, "monthly" as const) }), { maxLength: 8 }),
+        (xs) => {
+          const recurring = xs.map((x, i): RecurringItem => ({ name: `R${i}`, kind: x.kind, amount_cents: x.amount, cadence: x.cadence, last_on: "2026-11-01", next_on: addDays(TODAY, x.d), count: 3, group_key: null })).sort((a, b) => a.next_on.localeCompare(b.next_on));
+          const p7 = weekPlan({ today: TODAY, accounts: [{ name: "C", balance_cents: 0 }], savedDue: [], recurring });
+          const p14 = weekPlan({ today: TODAY, accounts: [{ name: "C", balance_cents: 0 }], savedDue: [], recurring, days: 14 });
+          expect(p14.days).toHaveLength(14);
+          const key = (i: { name: string; due_on: string }) => `${i.name}@${i.due_on}`;
+          const k14 = new Set([...p14.out, ...p14.pay].map(key));
+          for (const i of [...p7.out, ...p7.pay]) expect(k14.has(key(i))).toBe(true);
+          expect(p14.dueCents).toBeGreaterThanOrEqual(p7.dueCents);
+          expect(p14.later.every((i) => i.next_on > p14.weekEnd)).toBe(true);
+        }
+      ),
+      RUNS
+    );
+  });
+});

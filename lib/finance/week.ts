@@ -1,4 +1,5 @@
 import { addDays } from "./normalize";
+import type { Cadence } from "./recurring";
 import type { RecurringItem } from "./recurring";
 
 /**
@@ -42,21 +43,41 @@ const near = (a: WeekItem, r: { amount_cents: number; next_on: string }) =>
   Math.abs(a.amount_cents - r.amount_cents) <= Math.max(500, a.amount_cents * 0.1) &&
   Math.abs(Date.parse(a.due_on) - Date.parse(r.next_on)) <= 3 * 86_400_000;
 
+/** Next occurrence after `iso` for a cadence: 7 or 14 days, or the same day next month. */
+export function stepCadence(iso: string, cadence: Cadence): string {
+  if (cadence === "weekly") return addDays(iso, 7);
+  if (cadence === "biweekly") return addDays(iso, 14);
+  const [y, m, d] = iso.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(d, last))).toISOString().slice(0, 10);
+}
+
+/** Every date a repeating item falls on from its next date through `end`. */
+export function occurrences(item: RecurringItem, end: string): string[] {
+  const out: string[] = [];
+  for (let d = item.next_on; d <= end && out.length < 60; d = stepCadence(d, item.cadence)) out.push(d);
+  return out;
+}
+
 export function weekPlan(input: {
   today: string;
   accounts: CashAccount[] | null;
   savedDue: SavedBillDue[];
   recurring: RecurringItem[];
+  /** How many days ahead, today included: 7 (default) or 14. */
+  days?: number;
 }): WeekPlan {
   const { today, recurring } = input;
-  const weekEnd = addDays(today, 6);
-  const days = Array.from({ length: 7 }, (_, i) => addDays(today, i));
+  const span = Math.max(1, input.days ?? 7);
+  const weekEnd = addDays(today, span - 1);
+  const days = Array.from({ length: span }, (_, i) => addDays(today, i));
 
   const saved: WeekItem[] = input.savedDue
     .filter((b) => b.due_on && b.due_on >= today && b.due_on <= weekEnd && !b.paid && b.amount_cents)
     .map((b) => ({ name: b.name ?? "Bill", due_on: b.due_on as string, amount_cents: b.amount_cents as number, kind: "bill", source: "bill" }));
   const repeating: WeekItem[] = recurring
-    .filter((r) => r.next_on >= today && r.next_on <= weekEnd)
+    .filter((r) => r.next_on >= today)
+    .flatMap((r) => occurrences(r, weekEnd).map((d) => ({ ...r, next_on: d })))
     .filter((r) => r.kind === "income" || !saved.some((b) => near(b, r)))
     .map((r) => ({ name: r.name, due_on: r.next_on, amount_cents: r.amount_cents, kind: r.kind, source: "recurring" }));
   const all = [...saved, ...repeating].sort((a, b) => a.due_on.localeCompare(b.due_on) || b.amount_cents - a.amount_cents);
@@ -92,6 +113,10 @@ export function weekPlan(input: {
     afterCents: cashCents === null ? null : cashCents - dueCents + payCents,
     untilPaydayCents,
     nextPay,
-    later: recurring.filter((r) => r.next_on > weekEnd).slice(0, 6),
+    later: recurring
+      .flatMap((r) => occurrences(r, addDays(weekEnd, 14)).map((d) => ({ ...r, next_on: d })))
+      .filter((r) => r.next_on > weekEnd)
+      .sort((a, b) => a.next_on.localeCompare(b.next_on))
+      .slice(0, 8),
   };
 }

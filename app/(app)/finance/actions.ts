@@ -126,7 +126,7 @@ export async function saveDebt(formData: FormData): Promise<ActionResult<{ id: s
         .select("id");
       if (error) return dbFailure("saveDebt", "save that debt", error);
       if (!data || data.length === 0) return notChanged("that debt");
-      revalidatePath(PATH);
+      revalidatePath(PATH, "layout");
       return ok({ id });
     }
 
@@ -136,7 +136,7 @@ export async function saveDebt(formData: FormData): Promise<ActionResult<{ id: s
       .select("id")
       .single();
     if (error) return dbFailure("saveDebt", "add that debt", error);
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ id: data.id });
   } catch (e) {
     return unexpected("saveDebt", e);
@@ -157,7 +157,7 @@ export async function setDebtActive(id: string, active: boolean): Promise<Action
       .select("id");
     if (error) return dbFailure("setDebtActive", active ? "restore that debt" : "remove that debt", error);
     if (!data || data.length === 0) return notChanged("that debt");
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok(undefined as void);
   } catch (e) {
     return unexpected("setDebtActive", e);
@@ -195,7 +195,7 @@ export async function logDebtSnapshot(formData: FormData): Promise<ActionResult<
       { onConflict: "debt_id,as_of,source" }
     );
     if (error) return dbFailure("logDebtSnapshot", "log that balance", error);
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ debtId });
   } catch (e) {
     return unexpected("logDebtSnapshot", e);
@@ -250,7 +250,7 @@ export async function saveBill(formData: FormData): Promise<ActionResult<{ id: s
         .select("id");
       if (error) return dbFailure("saveBill", "save that bill", error);
       if (!data || data.length === 0) return notChanged("that bill");
-      revalidatePath(PATH);
+      revalidatePath(PATH, "layout");
       return ok({ id });
     }
 
@@ -260,7 +260,7 @@ export async function saveBill(formData: FormData): Promise<ActionResult<{ id: s
       .select("id")
       .single();
     if (error) return dbFailure("saveBill", "add that bill", error);
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ id: data.id });
   } catch (e) {
     return unexpected("saveBill", e);
@@ -281,7 +281,7 @@ export async function setBillActive(id: string, active: boolean): Promise<Action
       .select("id");
     if (error) return dbFailure("setBillActive", active ? "restore that bill" : "remove that bill", error);
     if (!data || data.length === 0) return notChanged("that bill");
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok(undefined as void);
   } catch (e) {
     return unexpected("setBillActive", e);
@@ -318,7 +318,7 @@ export async function setTransactionGroup(
         error
       );
     }
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok(undefined as void);
   } catch (e) {
     return unexpected("setTransactionGroup", e);
@@ -345,12 +345,12 @@ export async function setTransactionsGroup(
     for (const id of txnIds) {
       const { error } = await ctx.supabase.rpc("fn_fin_set_group", { p_txn_id: id, p_group_key: groupKey });
       if (error) {
-        revalidatePath(PATH);
+        revalidatePath(PATH, "layout");
         return dbFailure("setTransactionsGroup", `file all of them (${updated} of ${txnIds.length} done)`, error);
       }
       updated++;
     }
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ updated });
   } catch (e) {
     return unexpected("setTransactionsGroup", e);
@@ -377,7 +377,7 @@ export async function setPurchaseStatus(
       .select("id");
     if (error) return dbFailure("setPurchaseStatus", "update that item", error);
     if (!data || data.length === 0) return err("not_found", "That item isn't in this household.", "0 rows");
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok(undefined as void);
   } catch (e) {
     return unexpected("setPurchaseStatus", e);
@@ -405,7 +405,7 @@ export async function setGroupLimit(
     if (!data || data.length === 0) {
       return err("not_found", "That group isn't set up for this household yet, so no limit was saved.", "0 rows");
     }
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ limitCents: parsed.value });
   } catch (e) {
     return unexpected("setGroupLimit", e);
@@ -454,7 +454,7 @@ export async function answerMoneyQuestion(slug: string, answer: string): Promise
       if (error.code === "23505") return err("conflict", "Someone just changed that question. Reload and try again.", error.message);
       return dbFailure("answerMoneyQuestion", "save that answer", error);
     }
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok(undefined as void);
   } catch (e) {
     return unexpected("answerMoneyQuestion", e);
@@ -496,7 +496,7 @@ export async function saveMoneyCallNotes(notes: string): Promise<ActionResult<{ 
       if (error.code === "23505") return err("conflict", "Those notes were just saved from somewhere else. Reload and try again.", error.message);
       return dbFailure("saveMoneyCallNotes", "save the call notes", error);
     }
-    revalidatePath(PATH);
+    revalidatePath(PATH, "layout");
     return ok({ slug });
   } catch (e) {
     return unexpected("saveMoneyCallNotes", e);

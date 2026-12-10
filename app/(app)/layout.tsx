@@ -1,5 +1,6 @@
 import { TopNav } from "@/components/nav/TopNav";
 import { MobileNav } from "@/components/nav/MobileNav";
+import { SideNav } from "@/components/nav/SideNav";
 import { requireFamily } from "@/lib/auth/current-family";
 import { OutboxBanner } from "@/components/baby/OutboxBanner";
 
@@ -15,16 +16,21 @@ export default async function AppLayout({
 
   return (
     <div className="min-h-screen bg-stone-50">
-      <div className="hidden sm:block">
+      <div className="hidden lg:block">
+        <SideNav />
+      </div>
+      <div className="hidden sm:block lg:hidden">
         <TopNav />
       </div>
       <div className="sm:hidden">
         <MobileNav />
       </div>
-      <main className="max-w-6xl mx-auto px-4 py-6 pb-24 sm:pb-6">
-        <OutboxBanner />
-        {children}
-      </main>
+      <div className="lg:pl-56">
+        <main className="max-w-6xl mx-auto px-4 py-6 pb-24 sm:pb-6 lg:px-8">
+          <OutboxBanner />
+          {children}
+        </main>
+      </div>
     </div>
   );
 }

@@ -27,13 +27,15 @@ export function RecentTransactions({
   txns,
   accounts,
   today,
+  pageSize = PAGE,
 }: {
   txns: RecentTxn[];
   accounts: Array<{ id: string; label: string }>;
   today: string;
+  pageSize?: number;
 }) {
   const [account, setAccount] = useState<string | null>(null);
-  const [shown, setShown] = useState(PAGE);
+  const [shown, setShown] = useState(pageSize);
   const withTxns = accounts.filter((a) => txns.some((t) => t.account_id === a.id));
   const rows = account ? txns.filter((t) => t.account_id === account) : txns;
   const visible = rows.slice(0, shown);

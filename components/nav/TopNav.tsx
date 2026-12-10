@@ -4,35 +4,21 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState, useRef, useEffect } from "react";
 import { SpendIndicator } from "./SpendIndicator";
+import { MORE_GROUPS } from "./MobileNav";
 
 const PRIMARY_NAV = [
   { href: "/home", label: "Home" },
   { href: "/baby", label: "Kids" },
-  { href: "/care", label: "Care" },
   { href: "/plan", label: "Plan" },
   { href: "/calendar", label: "Calendar" },
-  { href: "/now", label: "Today" },
-  { href: "/schedule", label: "Schedule" },
+  { href: "/finance", label: "Money" },
   { href: "/capture", label: "Capture" },
-  { href: "/organized", label: "Organized" },
-  { href: "/grocery", label: "Grocery" },
-  { href: "/meal-plans", label: "Meal Plans" },
-  { href: "/caregiver", label: "Caregiver" },
 ];
 
-const MORE_NAV = [
-  { href: "/receipts", label: "Receipts" },
-  { href: "/barcode", label: "Scan barcode" },
-  { href: "/vendors", label: "Vendors" },
-  { href: "/ideas", label: "Ideas" },
-  { href: "/trips", label: "Trips" },
-  { href: "/hurricane", label: "Hurricane" },
-  { href: "/kids", label: "Kids" },
-  { href: "/finance", label: "Money" },
-  { href: "/expenses", label: "Expenses" },
-  { href: "/documents", label: "Documents" },
-  { href: "/digest", label: "Digest" },
-];
+// Everything else, in the same groups as the phone's More sheet and the desktop rail.
+const MORE_NAV = MORE_GROUPS.flatMap((g) => g.items).filter(
+  (item, i, all) => !PRIMARY_NAV.some((p) => p.href === item.href) && all.findIndex((x) => x.href === item.href) === i
+);
 
 export function TopNav() {
   const pathname = usePathname();
@@ -57,7 +43,7 @@ export function TopNav() {
   return (
     <nav className="bg-white border-b border-stone-200 px-4">
       <div className="max-w-6xl mx-auto flex items-center justify-between h-14">
-        <div className="flex items-center gap-1 overflow-x-auto hide-scrollbar">
+        <div className="flex items-center gap-1">
           <Link
             href="/home"
             className="text-amber-700 font-bold text-base whitespace-nowrap mr-3 shrink-0"
@@ -102,7 +88,7 @@ export function TopNav() {
               </svg>
             </button>
             {moreOpen && (
-              <div className="absolute top-full left-0 mt-1 w-44 bg-white rounded-xl shadow-lg border border-stone-200 py-1 z-50">
+              <div className="absolute top-full left-0 mt-1 max-h-[70vh] w-52 overflow-y-auto bg-white rounded-xl shadow-lg border border-stone-200 py-1 z-50">
                 {MORE_NAV.map((item) => {
                   const active = pathname === item.href || pathname.startsWith(item.href + "/");
                   return (
