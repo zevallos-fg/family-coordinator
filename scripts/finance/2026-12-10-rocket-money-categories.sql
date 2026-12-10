@@ -12,7 +12,7 @@
 --    override it). Pension pass-through rows stay as they are, and rows Rocket
 --    Money left as Uncategorized / Internal Transfers / Cash & Checks keep the
 --    category the rules found, when they found one.
--- 4. Rules that file ordinary spending follow their merchants: each points at the
+-- 4. Rules that file spending or loan payments follow their merchants: each points at the
 --    category most of its matched history now has. HAPPY TIMES -> Shopping - F.
 
 \set fam '7d0c3888-16c8-4144-b088-428f38a7e93a'
@@ -98,14 +98,14 @@ update fin_transactions t
   from rm_target r
  where t.id = r.id and (t.group_key is distinct from r.new_key or t.group_source is distinct from 'manual');
 
--- 4. Rules that file spending follow their merchants' new category.
+-- 4. Spending and loan-payment rules follow their merchants' new category.
 with hits as (
   select r.id rule_id, t.group_key k, count(*) n,
          row_number() over (partition by r.id order by count(*) desc, t.group_key) rn
     from fin_rules r
     join fin_transactions t on t.family_id = r.family_id and t.source = 'import'
                            and strpos(upper(t.description), upper(r.match_text)) > 0
-   where r.family_id = :'fam' and r.priority >= 100
+   where r.family_id = :'fam' and r.priority >= 40
      and r.group_key not in ('bankforge', 'pass_through', 'not_spending')
    group by 1, 2
 )
