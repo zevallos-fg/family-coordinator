@@ -5001,6 +5001,16 @@ type MemoryPageRow = {
   created_at: string
 }
 
+type FinSheetSnapshotRow = {
+  id: string
+  family_id: string
+  sheet_id: string
+  tab: string
+  payload: Json
+  taken_at: string
+  written_by: string
+}
+
 type FinGroupRow = {
   family_id: string
   key: string
@@ -5093,6 +5103,7 @@ export type FinanceTables = {
   fin_groups: FinTable<FinGroupRow, "family_id" | "key" | "label">
   fin_purchases: FinTable<FinPurchaseRow, "family_id" | "item">
   memory_pages: FinTable<MemoryPageRow, "family_id" | "slug" | "title" | "kind" | "version">
+  fin_sheet_snapshots: FinTable<FinSheetSnapshotRow, "family_id" | "sheet_id" | "tab" | "payload">
   fin_rules: FinTable<FinRuleRow, "family_id" | "match_text" | "group_key">
   fin_transactions: FinTable<FinTransactionRow, "family_id" | "account_id" | "provider_txn_id" | "posted_on" | "amount_cents" | "description" | "status">
   fin_debts: FinTable<FinDebtRow, "family_id" | "name" | "kind" | "owner_label">

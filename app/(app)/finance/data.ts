@@ -8,6 +8,13 @@ import type { BreakdownTxn } from "@/components/finance/SpendingBreakdown";
 import type { OpenPurchase } from "@/components/finance/ReturnWindows";
 import { weekPlan } from "@/lib/finance/week";
 import { incomeSources, leftover, type IncomeRow } from "@/lib/finance/leftover";
+import { checkSection, parseSheet, sheetBillsDue, type BankAccount, type Section, type SheetPayload } from "@/lib/finance/sheet";
+
+/** Which checking account each section of the cash-flow sheet ties to. */
+const SECTION_ACCOUNT: Record<Section, { institution: RegExp; lastFour: string }> = {
+  fz: { institution: /bank of america/i, lastFour: "0176" },
+  ym: { institution: /wells fargo/i, lastFour: "1199" },
+};
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
 import { addDays } from "@/lib/finance/normalize";
 import type { RecentTxn } from "@/components/finance/RecentTransactions";
@@ -71,6 +78,8 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
     historyRes,
     purchasesRes,
     wikiRes,
+    sheetRes,
+    checkingTxnsRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -178,6 +187,24 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
       .eq("family_id", familyId)
       .or("slug.like.q-*,slug.like.money-call-*,kind.eq.goal")
       .limit(300),
+    // The newest read of the cash-flow Google Sheet.
+    supabase
+      .from("fin_sheet_snapshots")
+      .select("payload, taken_at, sheet_id, tab")
+      .eq("family_id", familyId)
+      .order("taken_at", { ascending: false })
+      .limit(1),
+    // Ten weeks of checking-account lines, to rebuild each Friday's balance for the sheet's tie-out.
+    readAll<{ posted_on: string; amount_cents: number; account_id: string }>((from, to) =>
+      supabase
+        .from("fin_transactions")
+        .select("posted_on, amount_cents, account_id")
+        .eq("family_id", familyId)
+        .gte("posted_on", addDays(today, -70))
+        .order("posted_on", { ascending: true })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -341,16 +368,42 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
   const cashAccounts = live
     .filter((a) => a.type === "depository")
     .map((a) => ({ name: shortAccount.get(a.id) ?? a.name, balance_cents: a.balance_cents ?? 0 }));
+  // The cash-flow sheet, checked against each person's checking account.
+  const sheetRow = sheetRes.error ? null : (sheetRes.data?.[0] ?? null);
+  const sheetWeeks = sheetRow ? parseSheet(sheetRow.payload as SheetPayload) : [];
+  const checkingFor = (section: Section): BankAccount | null => {
+    const rule = SECTION_ACCOUNT[section];
+    const matches = rawAccounts.filter(
+      (a) => a.type === "depository" && rule.institution.test(a.institution_name ?? "") && (a.last_four ?? "").padStart(4, "0") === rule.lastFour
+    );
+    const live = matches.find((a) => a.balance_cents !== null && a.status === "open");
+    if (!live) return null;
+    const ids = new Set(matches.map((a) => a.id));
+    const txns = (checkingTxnsRes.data ?? []).filter((t) => ids.has(t.account_id));
+    return { balanceCents: live.balance_cents ?? 0, txns, firstOn: txns[0]?.posted_on ?? null };
+  };
+  const sheetAccounts = { fz: checkingFor("fz"), ym: checkingFor("ym") };
+  const sheet = sheetRow
+    ? {
+        takenAt: sheetRow.taken_at as string,
+        checks: (["fz", "ym"] as const).map((sec) => checkSection(sheetWeeks, sec, checkingTxnsRes.error ? null : sheetAccounts[sec], today)),
+      }
+    : null;
+  const savedPlusSheet = (days: number) => [
+    ...(billsDueRes.data ?? []),
+    ...(checkingTxnsRes.error ? [] : sheetBillsDue(sheetWeeks, today, addDays(today, days - 1), sheetAccounts)),
+  ];
+
   const week = weekPlan({
     today,
     accounts: accountsRes.error ? null : cashAccounts,
-    savedDue: billsDueRes.data ?? [],
+    savedDue: savedPlusSheet(7),
     recurring,
   });
   const week14 = weekPlan({
     today,
     accounts: accountsRes.error ? null : cashAccounts,
-    savedDue: billsDueRes.data ?? [],
+    savedDue: savedPlusSheet(14),
     recurring,
     days: 14,
   });
@@ -412,7 +465,7 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
     historyRes, flowRes, purchasesRes, wikiRes, monthTxnsRes, recentRes, summaryRes, payoffRes, debtsRes, snapshotsRes,
     billsDueRes, billsRes, accountsRes, reviewRes, unmatchedRes, coverageRes, enrollmentsRes,
     series, flow, lines, groups, groupsError, txnsByGroup, categorySpend, largest, fees, counted,
-    week, week14, cardDebt, recurring, cashAccounts, monthLeft, income,
+    week, week14, sheet, sheetRes, cardDebt, recurring, cashAccounts, monthLeft, income,
     agent, callPrompt,
     recent, rawAccounts, shortAccount, debts, lastSnapshots, accountOptions, review, accounts, enrollments,
   };
