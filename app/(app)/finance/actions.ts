@@ -16,6 +16,7 @@ import {
   parseDollarsToCents,
   parseDueDay,
 } from "@/lib/finance/ui";
+import { callSlug, longDate, wikiLinks, withAnswer } from "@/lib/finance/call";
 
 const PATH = "/finance";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -408,5 +409,96 @@ export async function setGroupLimit(
     return ok({ limitCents: parsed.value });
   } catch (e) {
     return unexpected("setGroupLimit", e);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Money agent: questions and the weekly call (family wiki pages)
+// ---------------------------------------------------------------------------
+
+const QUESTION_SLUG = /^q-[a-z0-9-]{1,78}$/;
+
+/** Answer one of the money agent's questions: a new, retired version of the page with the answer appended. */
+export async function answerMoneyQuestion(slug: string, answer: string): Promise<ActionResult<void>> {
+  try {
+    if (!QUESTION_SLUG.test(slug)) return err("invalid_input", "That question couldn't be found.", `slug=${slug}`);
+    const text = answer.trim();
+    if (!text) return err("invalid_input", "Write an answer first.", "empty");
+    if (text.length > 4000) return err("invalid_input", "That answer is too long; keep it under 4,000 characters.", "long");
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { data: current, error: readErr } = await ctx.supabase
+      .from("v_memory_pages_current")
+      .select("slug, title, kind, status, body, links, version")
+      .eq("family_id", ctx.familyId)
+      .eq("slug", slug)
+      .maybeSingle();
+    if (readErr) return dbFailure("answerMoneyQuestion", "read that question", readErr);
+    if (!current || !current.version || !current.title || !current.kind) {
+      return err("not_found", "That question isn't in this household any more. Reload.", "no page");
+    }
+    if (current.status === "retired") return err("already_done", "That question was already answered. Reload to see it.", "retired");
+    const { error } = await ctx.supabase.from("memory_pages").insert({
+      family_id: ctx.familyId,
+      slug,
+      title: current.title,
+      kind: current.kind,
+      status: "retired",
+      body: withAnswer(current.body ?? "", text, "in the app", localDate(new Date())),
+      links: current.links ?? [],
+      version: current.version + 1,
+      change_note: "Answered in the app",
+      written_by: "app",
+    });
+    if (error) {
+      if (error.code === "23505") return err("conflict", "Someone just changed that question. Reload and try again.", error.message);
+      return dbFailure("answerMoneyQuestion", "save that answer", error);
+    }
+    revalidatePath(PATH);
+    return ok(undefined as void);
+  } catch (e) {
+    return unexpected("answerMoneyQuestion", e);
+  }
+}
+
+/** Save a weekly money call's notes as today's money-call page (a new version if one exists today). */
+export async function saveMoneyCallNotes(notes: string): Promise<ActionResult<{ slug: string }>> {
+  try {
+    const text = notes.trim();
+    if (text.length < 10) return err("invalid_input", "Paste the call notes first.", "empty");
+    if (text.length > 40000) return err("invalid_input", "Those notes are too long to save in one go.", "long");
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const today = localDate(new Date());
+    const slug = callSlug(today);
+    const { data: current, error: readErr } = await ctx.supabase
+      .from("v_memory_pages_current")
+      .select("version")
+      .eq("family_id", ctx.familyId)
+      .eq("slug", slug)
+      .maybeSingle();
+    if (readErr) return dbFailure("saveMoneyCallNotes", "check today's call", readErr);
+    const links = wikiLinks(text);
+    if (!links.includes("goal-debt-free")) links.push("goal-debt-free");
+    const { error } = await ctx.supabase.from("memory_pages").insert({
+      family_id: ctx.familyId,
+      slug,
+      title: `Money call: ${longDate(today)}`,
+      kind: "topic",
+      status: "active",
+      body: text,
+      links,
+      version: (current?.version ?? 0) + 1,
+      change_note: current ? "Notes updated in the app" : "Call notes pasted in the app",
+      written_by: "app",
+    });
+    if (error) {
+      if (error.code === "23505") return err("conflict", "Those notes were just saved from somewhere else. Reload and try again.", error.message);
+      return dbFailure("saveMoneyCallNotes", "save the call notes", error);
+    }
+    revalidatePath(PATH);
+    return ok({ slug });
+  } catch (e) {
+    return unexpected("saveMoneyCallNotes", e);
   }
 }
