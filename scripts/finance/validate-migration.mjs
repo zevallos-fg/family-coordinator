@@ -204,7 +204,7 @@ const fns = await q(`select proname, prosecdef, proconfig from pg_proc
                      where pronamespace = 'public'::regnamespace and proname like 'fn_fin_%' order by 1`);
 const definers = fns.filter((f) => f.prosecdef).map((f) => f.proname).sort();
 check("security definer only on store_enrollment, enrollment_token, check_sync_secret",
-  JSON.stringify(definers) === JSON.stringify(["fn_fin_check_sync_secret", "fn_fin_enrollment_token", "fn_fin_store_enrollment"]),
+  JSON.stringify(definers) === JSON.stringify(["fn_fin_check_sync_secret", "fn_fin_enrollment_token", "fn_fin_store_enrollment", "fn_fin_store_simplefin"]),
   definers);
 check("every fn_fin_ function pins search_path = public, pg_temp",
   fns.every((f) => (f.proconfig || []).some((c) => c.replace(/\s/g, "") === "search_path=public,pg_temp")),
@@ -216,6 +216,8 @@ const priv = await one(`select
   has_function_privilege('service_role', 'public.fn_fin_enrollment_token(uuid)', 'execute') as svc_token,
   has_function_privilege('anon', 'public.fn_fin_store_enrollment(uuid,text,text,text,text)', 'execute') as anon_store,
   has_function_privilege('authenticated', 'public.fn_fin_store_enrollment(uuid,text,text,text,text)', 'execute') as auth_store,
+  has_function_privilege('anon', 'public.fn_fin_store_simplefin(uuid,text)', 'execute') as anon_sf,
+  has_function_privilege('authenticated', 'public.fn_fin_store_simplefin(uuid,text)', 'execute') as auth_sf,
   has_function_privilege('anon', 'public.fn_fin_check_sync_secret(text)', 'execute') as anon_secret,
   has_function_privilege('anon', 'public.fn_fin_apply_rules(uuid)', 'execute') as anon_apply,
   has_table_privilege('anon', 'public.fin_transactions', 'select') as anon_txn,
@@ -227,6 +229,7 @@ const priv = await one(`select
 check("fn_fin_enrollment_token: service_role only",
   priv.svc_token && !priv.auth_token && !priv.anon_token, priv);
 check("fn_fin_store_enrollment: authenticated yes, anon no", priv.auth_store && !priv.anon_store, priv);
+check("fn_fin_store_simplefin: authenticated yes, anon no", priv.auth_sf && !priv.anon_sf, priv);
 check("fn_fin_check_sync_secret callable by anon (fn_push_outbox pattern)", priv.anon_secret, priv);
 check("anon has nothing on tables, views or apply_rules", !priv.anon_txn && !priv.anon_view && !priv.anon_apply, priv);
 check("authenticated: select-only on fin_enrollments, no truncate anywhere",

@@ -1,6 +1,6 @@
 import { lookupFamily } from "@/lib/auth/current-family";
 import { createClient } from "@/lib/supabase/server";
-import { sanitize } from "@/lib/finance/teller";
+import { sanitize } from "@/lib/finance/simplefin";
 import { assignGroup, sortRules, type Rule } from "@/lib/finance/groups";
 import {
   detectSource,

@@ -8,26 +8,23 @@ lets them log in to a bank.
 
 | Secret | Lives in | Alone, it unlocks | Rotate by |
 | --- | --- | --- | --- |
-| Bank usernames and passwords | 1Password only. Typed into Teller Connect, never seen by this app | The bank account | The bank |
-| Teller access token (one per linked bank) | Supabase Vault, readable by `service_role` only | Nothing: Teller rejects a token without our client certificate | Disconnect and relink the bank, or revoke the certificate |
-| Teller client certificate + private key | 1Password, pushed to Vercel as Sensitive env vars | Nothing without a token | Teller dashboard: new certificate, then `push-vercel-secrets.ps1` |
-| Supabase service-role key | 1Password, pushed to Vercel as a Sensitive env var | The whole database, including Vault tokens | Supabase dashboard: roll the key, then `push-vercel-secrets.ps1` |
+| Bank usernames and passwords | 1Password only. Typed into SimpleFIN Bridge, never seen by this app | The bank account | The bank |
+| SimpleFIN access URL (one per family) | Supabase Vault, readable by `service_role` only | Read-only transaction and balance data | SimpleFIN Bridge: disable the app's access, then reconnect with a new setup token |
+| SimpleFIN setup token | Nowhere: pasted once into Money → Connect, claimed immediately | Nothing after it is claimed | n/a |
+| Supabase service-role key | 1Password, pushed to Vercel as a Sensitive env var | The whole database, including Vault | Supabase dashboard: roll the key, then `push-vercel-secrets.ps1` |
 | `finance_sync_secret` | Supabase Vault only (32+ characters) | Triggering a sync, nothing else | `vault.update_secret` |
 
-The worst realistic breach needs the service-role key **and** the Teller
-certificate. With both, someone could read transaction history. They still
-cannot move money, because of the read-only controls below.
+The worst realistic breach needs the service-role key. With it, someone could
+read the access URL and so transaction history. They still cannot move money:
+SimpleFIN has no write operations.
 
-## Read-only, enforced three times
+## Read-only, enforced twice
 
-1. **Teller dashboard (you):** confirm the Payments product is not enabled on the
-   application. Teller's docs do not say Connect's product list limits a token,
-   so this is the control that cannot be coded around.
-2. **Connect:** asks only for `READ_ONLY_PRODUCTS` = transactions, balance
-   (`lib/finance/teller-scope.ts`).
-3. **Server:** `lib/finance/teller.ts` issues GET only, and refuses any path
-   outside accounts, transactions and balances before a request is made.
-   CI step "Finance stays read-only" fails the build if any of this changes.
+1. **Protocol:** SimpleFIN defines no way to move money; the bridge only serves
+   accounts, balances and transactions.
+2. **Server:** `lib/finance/simplefin.ts` only claims a setup token (POST, once)
+   and reads `/accounts` (GET), and only on `*.simplefin.org` hosts. CI step
+   "Finance stays read-only" fails the build if a write call is added.
 
 ## Keeping secrets out of reach
 
@@ -40,24 +37,22 @@ cannot move money, because of the read-only controls below.
   over stdin.
 - **No secret in telemetry.** Sentry never captures request bodies on
   `/api/finance/*` and scrubs them again before sending
-  (`sentry.server.config.ts`). Teller errors are sanitized before logging.
+  (`sentry.server.config.ts`). SimpleFIN errors are sanitized before logging.
 - **Accounts are the real attack surface.** Passkeys or two-factor on GitHub,
-  Vercel, Supabase, Teller and 1Password. Least privilege: only Fernando is an
-  owner on Vercel, Supabase and Teller.
+  Vercel, Supabase, SimpleFIN and 1Password. Least privilege: only Fernando is an
+  owner on Vercel, Supabase and SimpleFIN.
 - **Bank-side backstop:** alerts on every outgoing transfer and every new payee,
   on every account linked here.
 
 ## Kill switch (in this order, about five minutes)
 
-1. **Teller dashboard → revoke the client certificate.** Every linked bank stops
-   answering at once; stolen tokens become useless.
+1. **SimpleFIN Bridge → disable the Family Co AI app's access.** The stored
+   access URL stops working at once.
 2. **Supabase → roll the service-role key.** Then run
    `.\scripts\finance\push-vercel-secrets.ps1 -Environment production` and redeploy.
-3. **Vercel → remove `TELLER_CERT_B64` and `TELLER_KEY_B64`.** The app shows
-   "Teller not configured" instead of failing.
-4. **Banks:** review recent activity and change any password that was ever typed
-   outside Teller Connect.
-5. **Afterwards:** issue a new Teller certificate and relink each bank.
+3. **Banks:** review recent activity and change any password that was ever typed
+   outside SimpleFIN.
+4. **Afterwards:** create a new setup token and reconnect in Money.
 
 ## Data loss
 

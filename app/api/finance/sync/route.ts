@@ -3,7 +3,7 @@ import { lookupFamily } from "@/lib/auth/current-family";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import type { Database } from "@/lib/supabase/database.types";
-import { tellerConfig, sanitize } from "@/lib/finance/teller";
+import { sanitize } from "@/lib/finance/simplefin";
 import { ENROLLMENT_COLUMNS, summarize, syncEnrollments, type EnrollmentRef } from "@/lib/finance/sync";
 import { adminConfigured, familyFailure, notConfigured } from "@/lib/finance/route-helpers";
 
@@ -32,8 +32,6 @@ async function memberSync(): Promise<Response> {
   const family = await lookupFamily();
   if (!family.ok) return familyFailure(family, "api/finance/sync");
 
-  const teller = tellerConfig();
-  if (!teller.ok) return notConfigured(teller.reason);
   if (!adminConfigured()) return notConfigured("Sync not configured: the server key is missing.");
 
   const supabase = await createClient();
@@ -51,7 +49,7 @@ async function memberSync(): Promise<Response> {
     return Response.json({ configured: true, enrollments: 0, ok: 0, failed: 0, accounts: 0, transactions: 0, results: [] });
   }
 
-  const families = await syncEnrollments(createAdminClient(), teller.config, enrollments, supabase);
+  const families = await syncEnrollments(createAdminClient(), enrollments, supabase);
   return Response.json({
     configured: true,
     ...summarize(families),
@@ -62,6 +60,7 @@ async function memberSync(): Promise<Response> {
         status: e.status,
         accounts: e.accounts,
         transactions: e.transactions,
+        messages: e.messages,
         error: e.error,
       }))
     ),
@@ -86,8 +85,6 @@ async function cronSync(secret: string): Promise<Response> {
   // Only an explicit true passes. null, false or anything else is a refusal.
   if (allowed !== true) return Response.json({ error: "forbidden" }, { status: 403 });
 
-  const teller = tellerConfig();
-  if (!teller.ok) return notConfigured(teller.reason);
   if (!adminConfigured()) return notConfigured("Sync not configured: the server key is missing.");
 
   const admin = createAdminClient();
@@ -100,7 +97,7 @@ async function cronSync(secret: string): Promise<Response> {
     return Response.json({ error: "could not list enrollments" }, { status: 500 });
   }
 
-  const families = await syncEnrollments(admin, teller.config, (data ?? []) as EnrollmentRef[], admin);
+  const families = await syncEnrollments(admin, (data ?? []) as EnrollmentRef[], admin);
   const summary = summarize(families);
   if (summary.failed || summary.rulesFailed) {
     console.error("[api/finance/sync] cron sync had failures", summary);

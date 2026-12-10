@@ -329,8 +329,6 @@ export default async function FinancePage({
         accountsError={readError("accounts", accountsRes.error)}
         enrollments={enrollments}
         enrollmentsError={readError("bank connections", enrollmentsRes.error)}
-        tellerAppId={process.env.NEXT_PUBLIC_TELLER_APP_ID?.trim() || null}
-        tellerEnv={process.env.NEXT_PUBLIC_TELLER_ENV?.trim() || "sandbox"}
         nowIso={now.toISOString()}
       />
 
