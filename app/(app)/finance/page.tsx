@@ -24,21 +24,25 @@ export default async function MoneyOverview({ searchParams }: { searchParams: Pr
   return (
     <div className={PAGE}>
       <MoneyHeader title="Money" blurb="Spending against the budget, the next two weeks, and the coach." />
+      {!d.historyRes.error && !d.flowRes.error ? (
+        <Link href="/finance/budget" className="block" aria-label="Open the budget" data-testid="overview-spent">
+          <SpendHeader
+            {...d.series}
+            paydayLabel={null}
+            inCents={d.flow.inCents}
+            outCents={d.flow.outCents}
+            budgetCents={splitGroups(d.lines).householdLimitCents}
+          />
+        </Link>
+      ) : (
+        <CashFlowCard inCents={d.flow.inCents} outCents={d.flow.outCents} monthLabel={d.monthLabel} error={readError("this month's cash flow", d.flowRes.error)} />
+      )}
       <div className={TWO_COL}>
+        <div className="space-y-2">
+          {d.historyRes.error && <p className="px-1 text-sm text-stone-500">{readError("history for repeating bills", d.historyRes.error)}</p>}
+          <NextSevenDays plans={{ 7: d.week, 14: d.week14 }} cardDebt={d.cardDebt} moreHref="/finance/cash-flow" />
+        </div>
         <div className="space-y-5">
-          {!d.historyRes.error && !d.flowRes.error ? (
-            <Link href="/finance/budget" className="block" aria-label="Open the budget" data-testid="overview-spent">
-              <SpendHeader
-                {...d.series}
-                paydayLabel={null}
-                inCents={d.flow.inCents}
-                outCents={d.flow.outCents}
-                budgetCents={splitGroups(d.lines).householdLimitCents}
-              />
-            </Link>
-          ) : (
-            <CashFlowCard inCents={d.flow.inCents} outCents={d.flow.outCents} monthLabel={d.monthLabel} error={readError("this month's cash flow", d.flowRes.error)} />
-          )}
           {d.wikiRes.error ? (
             <p className="px-1 text-sm text-stone-500">{readError("the money coach", d.wikiRes.error)}</p>
           ) : (
@@ -51,10 +55,6 @@ export default async function MoneyOverview({ searchParams }: { searchParams: Pr
             />
           )}
           {purchases.length > 0 && <ReturnWindows items={purchases} today={d.today} />}
-        </div>
-        <div className="space-y-2">
-          {d.historyRes.error && <p className="px-1 text-sm text-stone-500">{readError("history for repeating bills", d.historyRes.error)}</p>}
-          <NextSevenDays plans={{ 7: d.week, 14: d.week14 }} cardDebt={d.cardDebt} moreHref="/finance/cash-flow" />
         </div>
       </div>
     </div>

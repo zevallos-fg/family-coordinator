@@ -1,5 +1,6 @@
 import { MoneyHeader } from "@/components/finance/MoneyTabs";
 import { LeftoverCard } from "@/components/finance/LeftoverCard";
+import { SheetCheckCard } from "@/components/finance/SheetCheckCard";
 import { CashFlowCard } from "@/components/finance/CashFlowCard";
 import { NextSevenDays } from "@/components/finance/NextSevenDays";
 import { BillsSection } from "@/components/finance/BillsSection";
@@ -20,14 +21,15 @@ export default async function CashFlowPage() {
 
   return (
     <div className={PAGE}>
-      <MoneyHeader title="Cash flow" blurb="Will this month's pay cover this month, and what comes in and goes out next." />
+      <MoneyHeader title="Cash flow" blurb="Will this month's pay cover it, does the cash-flow sheet match the bank, and what comes in and goes out next." />
+      {d.monthLeft ? (
+        <LeftoverCard data={d.monthLeft} income={d.income} cashCents={d.week.cashCents} monthName={monthName} />
+      ) : (
+        <p className="px-1 text-sm text-stone-500">{readError("the month's history", d.historyRes.error) ?? "No month-end forecast yet."}</p>
+      )}
       <div className={TWO_COL}>
         <div className="space-y-5">
-          {d.monthLeft ? (
-            <LeftoverCard data={d.monthLeft} income={d.income} cashCents={d.week.cashCents} monthName={monthName} />
-          ) : (
-            <p className="px-1 text-sm text-stone-500">{readError("the month's history", d.historyRes.error) ?? "No month-end forecast yet."}</p>
-          )}
+          <SheetCheckCard sheet={d.sheet} now={d.now} today={d.today} />
           <CashFlowCard inCents={d.flow.inCents} outCents={d.flow.outCents} monthLabel={d.monthLabel} error={readError("this month's cash flow", d.flowRes.error)} />
           {purchases.length > 0 && <ReturnWindows items={purchases} today={d.today} />}
         </div>

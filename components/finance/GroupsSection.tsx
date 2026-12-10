@@ -92,10 +92,8 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
       ) : (
         !error && (
           <>
-            {showSummary && <Summary spent={householdSpentCents} limit={householdLimitCents} />}
+            {showSummary && <Summary spent={householdSpentCents} limit={householdLimitCents} chart={chart} />}
 
-            <div className={chart ? "lg:grid lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start lg:gap-4" : ""}>
-            {chart && <Card className="mb-3 p-4 lg:sticky lg:top-4 lg:mb-0">{chart}</Card>}
             <Card>
               <ul className="divide-y divide-stone-100">
                 {nestGroups(household).map((e) =>
@@ -118,7 +116,6 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
                 )}
               </ul>
             </Card>
-            </div>
 
             {separate.length > 0 && (
               <Card>
@@ -137,12 +134,13 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
   );
 }
 
-function Summary({ spent, limit }: { spent: number; limit: number | null }) {
+function Summary({ spent, limit, chart }: { spent: number; limit: number | null; chart?: React.ReactNode }) {
   const left = limit === null ? null : limit - spent;
   const over = left !== null && left < 0;
   const pct = limit && limit > 0 ? Math.min(100, Math.max(0, (spent / limit) * 100)) : 0;
   return (
     <Card className="px-4 py-4">
+      {chart && <div className="mb-4 flex justify-center">{chart}</div>}
       <div className="grid grid-cols-3 gap-2 text-center">
         <Stat label="Spent" value={formatCents(spent, { whole: true })} />
         <Stat label="Budget" value={limit === null ? "—" : formatCents(limit, { whole: true })} />

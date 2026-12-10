@@ -80,6 +80,10 @@
     {
       "version": "20261210060000",
       "name": "purchases_and_wiki"
+    },
+    {
+      "version": "20261210080000",
+      "name": "cash_flow_sheet_snapshots"
     }
   ]
 }

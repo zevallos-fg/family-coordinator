@@ -15,17 +15,8 @@ export default async function CardsPage() {
   return (
     <div className={PAGE}>
       <MoneyHeader title="Cards & debt" blurb="What's owed, how much of each limit it uses, what to pay first, and the accounts behind it." />
+      <CardUtilization debts={d.debts} lastSnapshots={d.lastSnapshots} />
       <div className={TWO_COL}>
-        <div className="space-y-5">
-          <CardUtilization debts={d.debts} lastSnapshots={d.lastSnapshots} />
-          <AccountsSection
-            accounts={d.accounts}
-            accountsError={readError("accounts", d.accountsRes.error)}
-            enrollments={d.enrollments}
-            enrollmentsError={readError("bank connections", d.enrollmentsRes.error)}
-            nowIso={d.now.toISOString()}
-          />
-        </div>
         <div className="space-y-5">
           <DebtSection
             summary={d.summaryRes.data?.[0] ?? null}
@@ -38,6 +29,15 @@ export default async function CardsPage() {
             accounts={d.accountOptions}
             currentMonth={d.currentMonth}
             today={d.today}
+          />
+        </div>
+        <div className="space-y-5">
+          <AccountsSection
+            accounts={d.accounts}
+            accountsError={readError("accounts", d.accountsRes.error)}
+            enrollments={d.enrollments}
+            enrollmentsError={readError("bank connections", d.enrollmentsRes.error)}
+            nowIso={d.now.toISOString()}
           />
         </div>
       </div>
