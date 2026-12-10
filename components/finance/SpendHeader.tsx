@@ -14,6 +14,8 @@ export function SpendHeader({
   daysInMonth,
   paydayLabel,
   compact = false,
+  inCents,
+  outCents,
 }: {
   thisMonth: number[];
   lastMonth: number[];
@@ -22,6 +24,9 @@ export function SpendHeader({
   daysInMonth: number;
   paydayLabel: string | null;
   compact?: boolean;
+  /** Money in and out this month (transfers left out); shown under the line when given. */
+  inCents?: number;
+  outCents?: number;
 }) {
   const diff = spentCents - lastSameDayCents;
   const W = 300;
@@ -62,6 +67,25 @@ export function SpendHeader({
         <span>— this month · - - last month</span>
         {paydayLabel && <span className="rounded-full bg-stone-100 px-2 py-0.5 text-[11px] text-stone-700">{paydayLabel}</span>}
       </p>
+      {inCents !== undefined && outCents !== undefined && (
+        <div className="mt-3 grid grid-cols-3 gap-2 border-t border-stone-100 pt-3 text-center">
+          <div>
+            <p className="text-[11px] text-stone-500">Money in</p>
+            <p className={`text-sm font-medium tabular-nums ${FALLING_TEXT}`}>+{formatCents(inCents, { whole: true })}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-stone-500">Money out</p>
+            <p className={`text-sm font-medium tabular-nums ${RISING_TEXT}`}>−{formatCents(outCents, { whole: true })}</p>
+          </div>
+          <div>
+            <p className="text-[11px] text-stone-500">Net</p>
+            <p className={`text-sm font-medium tabular-nums ${inCents - outCents < 0 ? RISING_TEXT : FALLING_TEXT}`}>
+              {inCents - outCents < 0 ? "−" : "+"}
+              {formatCents(Math.abs(inCents - outCents), { whole: true })}
+            </p>
+          </div>
+        </div>
+      )}
     </div>
   );
   return compact ? body : <Card className="p-4">{body}</Card>;
