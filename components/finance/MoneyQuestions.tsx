@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { answerMoneyQuestion } from "@/app/(app)/finance/actions";
-import { Card, inputClass, primaryButton, secondaryButton } from "./parts";
+import { inputClass, primaryButton, secondaryButton } from "./parts";
 
 export type MoneyQuestion = { slug: string; title: string; body: string };
 
@@ -17,22 +17,20 @@ export function MoneyQuestions({ questions }: { questions: MoneyQuestion[] }) {
   const visible = questions.filter((q) => !done.has(q.slug));
 
   return (
-    <Card className="p-4" >
-      <div className="flex items-baseline justify-between gap-2" data-testid="money-questions">
-        <h2 className="text-sm font-medium text-stone-800">Questions for you</h2>
-        <span className="text-xs text-stone-500">{visible.length === 0 ? "All answered" : `${visible.length} waiting`}</span>
-      </div>
-      <p className="mt-0.5 text-xs text-stone-500">The money agent&apos;s to-do. Answer here, or save them for the weekly call.</p>
+    <div data-testid="money-questions">
+      <p className="text-xs font-medium uppercase tracking-wide text-stone-500">
+        Questions for you{visible.length > 0 ? ` · ${visible.length}` : ""}
+      </p>
       {visible.length === 0 ? (
-        <p className="mt-3 text-sm text-stone-500">Nothing waiting on you.</p>
+        <p className="mt-1 text-sm text-stone-500">Nothing waiting on you.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-stone-100">
+        <ul className="divide-y divide-stone-100">
           {visible.map((q) => (
             <QuestionRow key={q.slug} q={q} onDone={() => setDone((d) => new Set(d).add(q.slug))} />
           ))}
         </ul>
       )}
-    </Card>
+    </div>
   );
 }
 
@@ -58,7 +56,7 @@ function QuestionRow({ q, onDone }: { q: MoneyQuestion; onDone: () => void }) {
   }
 
   return (
-    <li className="py-3" data-testid={`question-${q.slug}`}>
+    <li className="py-2.5" data-testid={`question-${q.slug}`}>
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="w-full text-left">
         <p className="text-[15px] font-medium text-stone-800">{q.title}</p>
         {!open && q.body && <p className="mt-0.5 line-clamp-2 text-xs text-stone-500">{q.body}</p>}
