@@ -1,5 +1,5 @@
 import { requireFamily } from "@/lib/auth/current-family";
-import { financeClient } from "@/lib/finance/ui-server";
+import { financeClient, readAll } from "@/lib/finance/ui-server";
 import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
@@ -169,12 +169,16 @@ export default async function FinancePage({
       .order("created_at", { ascending: false })
       .limit(60),
     // Seven months of history for finding bills and paychecks that repeat.
-    supabase
-      .from("fin_transactions")
-      .select("posted_on, amount_cents, description, counterparty, group_key")
-      .eq("family_id", familyId)
-      .gte("posted_on", addDays(today, -210))
-      .limit(5000),
+    readAll<{ posted_on: string; amount_cents: number; description: string; counterparty: string | null; group_key: string | null }>((from, to) =>
+      supabase
+        .from("fin_transactions")
+        .select("posted_on, amount_cents, description, counterparty, group_key")
+        .eq("family_id", familyId)
+        .gte("posted_on", addDays(today, -210))
+        .order("posted_on", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read

@@ -341,14 +341,25 @@ export async function syncEnrollments(
 async function applyLearned(admin: Db, familyId: string): Promise<number> {
   const since = addDays(localDate(new Date()), -365);
   const [knownRes, openRes] = await Promise.all([
-    admin
-      .from("fin_transactions")
-      .select("description, counterparty, group_key")
-      .eq("family_id", familyId)
-      .in("group_source", ["manual", "rule"])
-      .not("group_key", "is", null)
-      .gte("posted_on", since)
-      .limit(10000),
+    // Read in pages: the API returns at most 1,000 rows per request.
+    (async () => {
+      const rows: KnownRow[] = [];
+      for (let from = 0; from < 20000; from += 1000) {
+        const { data, error } = await admin
+          .from("fin_transactions")
+          .select("description, counterparty, group_key")
+          .eq("family_id", familyId)
+          .in("group_source", ["manual", "rule"])
+          .not("group_key", "is", null)
+          .gte("posted_on", since)
+          .order("id", { ascending: true })
+          .range(from, from + 999);
+        if (error) return { data: rows, error };
+        rows.push(...((data ?? []) as KnownRow[]));
+        if (!data || data.length < 1000) break;
+      }
+      return { data: rows, error: null };
+    })(),
     admin
       .from("fin_transactions")
       .select("id, description, counterparty")
