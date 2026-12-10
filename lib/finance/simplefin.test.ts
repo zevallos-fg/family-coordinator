@@ -8,7 +8,7 @@ import {
   parseAccessUrl,
   sanitize,
 } from "./simplefin";
-import { syncStartDate } from "./sync";
+import { importCutoff, syncStartDate } from "./sync";
 
 const b64 = (s: string) => Buffer.from(s).toString("base64");
 
@@ -69,12 +69,20 @@ describe("amounts and signs", () => {
 });
 
 describe("sync start date", () => {
-  it("starts the day after the CSV history on the first sync", () => {
-    expect(syncStartDate("2026-12-10", null, "2026-12-03")).toBe("2026-12-04");
+  it("always asks for the whole 90-day window", () => {
+    expect(syncStartDate("2026-12-10")).toBe("2026-09-12");
   });
-  it("overlaps 10 days after a sync, never past the 89-day window", () => {
-    expect(syncStartDate("2026-12-10", "2026-12-09T14:00:00Z", null)).toBe("2026-11-29");
-    expect(syncStartDate("2026-12-10", null, "2025-01-01")).toBe("2026-09-12");
-    expect(syncStartDate("2026-12-10", null, null)).toBe("2026-09-12");
+
+  it("skips feed days the CSV history already covers, matching type and last four", () => {
+    const imported = [
+      { type: "depository", last_four: "176", newest_on: "2026-10-02" },
+      { type: "credit", last_four: "3022", newest_on: "2026-10-02" },
+      { type: "credit", last_four: "3599", newest_on: "2026-12-03" },
+    ];
+    expect(importCutoff("depository", "0176", imported)).toBe("2026-10-02");
+    expect(importCutoff("credit", "3599", imported)).toBe("2026-12-03");
+    expect(importCutoff("depository", "3599", imported)).toBeNull();
+    expect(importCutoff("credit", "9999", imported)).toBeNull();
+    expect(importCutoff("credit", null, imported)).toBeNull();
   });
 });

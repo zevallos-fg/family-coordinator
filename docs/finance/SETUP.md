@@ -57,9 +57,10 @@ Without this, feed accounts only refresh when someone taps "Sync now", and show 
 
 ## Known gaps
 
-- Imports are not deduplicated against feed rows. The first sync starts the day after the newest imported
-  transaction to avoid overlap; importing a statement later for a month the feed already covers counts those
-  transactions twice. The bridge only serves 90 days per request, so older history comes from CSV imports.
+- Every sync reads the bridge's full 90-day window. For each feed account, days the CSV history already
+  covers for the same account (same type and last four) are skipped, so the two never overlap. Importing a
+  statement later for days the feed already holds still counts those transactions twice. Older history than
+  90 days comes from CSV imports.
 - `fn_fin_seed_rules` runs on every import, enroll and first page load. A seed rule someone deletes comes
   back. There is no rules screen yet, so this is latent.
 - The app's pass-through check (`v_fin_pass_through_unmatched`) accepts any outgoing transfer of the same
