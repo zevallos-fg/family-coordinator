@@ -10,7 +10,7 @@ import { AccountsSection } from "@/components/finance/AccountsSection";
 import { CashFlowCard } from "@/components/finance/CashFlowCard";
 import { UpcomingCard } from "@/components/finance/UpcomingCard";
 import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
-import { AccountTotals } from "@/components/finance/AccountTotals";
+import { CashVsDemands, type Demand } from "@/components/finance/CashVsDemands";
 import { CardUtilization } from "@/components/finance/CardUtilization";
 import { SpendHeader } from "@/components/finance/SpendHeader";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
@@ -332,12 +332,6 @@ export default async function FinancePage({
   const live = rawAccounts.filter((a) => a.balance_cents !== null && a.status === "open");
   const checkingLive = live.filter((a) => a.type === "depository").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
   const cardsLive = live.filter((a) => a.type === "credit").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
-  // An imported account the feed now also reports is one account, not two.
-  const last4 = (x: string | null) => (x ? x.replace(/\D/g, "").padStart(4, "0").slice(-4) : null);
-  const feedKeys = new Set(rawAccounts.filter((a) => a.provider_account_id.startsWith("sf:")).map((a) => `${a.type}|${last4(a.last_four)}`));
-  const distinctAccounts = rawAccounts.filter(
-    (a) => a.status === "open" && !(a.provider_account_id.startsWith("import:") && feedKeys.has(`${a.type}|${last4(a.last_four)}`))
-  ).length;
   const transfer = new Set(["card_payment", "not_spending", "investment", "pass_through", "ignored", "income"]);
   const monthRows = (monthTxnsRes.data ?? []) as Array<GroupTxn & { group_key: string }>;
   const largest: BreakdownTxn[] = monthRows
@@ -348,6 +342,20 @@ export default async function FinancePage({
   const categorySpend = lines
     .filter((l) => !l.is_excluded && l.spent_cents !== 0)
     .map((l) => ({ key: l.key, label: l.label, spent_cents: l.spent_cents }));
+
+  // Next 7 days: saved bills not yet paid, plus charges and paychecks that repeat in history.
+  const weekEnd = addDays(today, 6);
+  const saved: Demand[] = (billsDueRes.data ?? [])
+    .filter((b) => b.due_on && b.due_on >= today && b.due_on <= weekEnd && !b.paid && b.amount_cents)
+    .map((b) => ({ name: b.name ?? "Bill", due_on: b.due_on as string, amount_cents: b.amount_cents as number, kind: "bill" as const, source: "bill" as const }));
+  const near = (a: Demand, r: { amount_cents: number; next_on: string }) =>
+    Math.abs(a.amount_cents - r.amount_cents) <= Math.max(500, a.amount_cents * 0.1) &&
+    Math.abs(Date.parse(a.due_on) - Date.parse(r.next_on)) <= 3 * 86_400_000;
+  const repeating: Demand[] = recurring
+    .filter((r) => r.next_on >= today && r.next_on <= weekEnd)
+    .filter((r) => r.kind === "income" || !saved.some((b) => near(b, r)))
+    .map((r) => ({ name: r.name, due_on: r.next_on, amount_cents: r.amount_cents, kind: r.kind, source: "recurring" as const }));
+  const demands = [...saved, ...repeating].sort((a, b) => a.due_on.localeCompare(b.due_on) || b.amount_cents - a.amount_cents);
 
   const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today);
   const nextPay = recurring.find((r) => r.kind === "income" && r.next_on >= today) ?? null;
@@ -366,16 +374,24 @@ export default async function FinancePage({
         <p className="mt-0.5 text-xs text-stone-500">Cash flow, what&apos;s coming, the budget, then where it went.</p>
       </header>
 
-      {month === currentMonth && !historyRes.error && <SpendHeader {...series} paydayLabel={paydayLabel} />}
+      {month === currentMonth && !historyRes.error && !flowRes.error ? (
+        <SpendHeader {...series} paydayLabel={paydayLabel} inCents={flow.inCents} outCents={flow.outCents} />
+      ) : (
+        <CashFlowCard
+          inCents={flow.inCents}
+          outCents={flow.outCents}
+          monthLabel={monthLabel}
+          error={readError("this month's cash flow", flowRes.error)}
+        />
+      )}
 
-      <CashFlowCard
-        inCents={flow.inCents}
-        outCents={flow.outCents}
-        monthLabel={monthLabel}
-        error={readError("this month's cash flow", flowRes.error)}
+      <CashVsDemands
+        cashCents={live.some((a) => a.type === "depository") ? checkingLive : null}
+        demands={demands}
+        today={today}
+        cardBalanceCents={cardsLive}
+        liveAccounts={live.length}
       />
-
-      <AccountTotals checkingCents={checkingLive} cardCents={cardsLive} reporting={live.length} total={distinctAccounts} />
 
       {historyRes.error ? (
         <p className="px-1 text-sm text-stone-500">{readError("history for upcoming bills", historyRes.error)}</p>
