@@ -4985,6 +4985,22 @@ type FinPurchaseRow = {
   updated_at: string
 }
 
+type MemoryPageRow = {
+  id: string
+  family_id: string
+  slug: string
+  title: string
+  kind: "goal" | "habit" | "routine" | "preference" | "person" | "principle" | "plan" | "topic"
+  status: "active" | "retired"
+  body: string
+  links: string[]
+  version: number
+  change_note: string | null
+  written_by: string
+  author_user: string | null
+  created_at: string
+}
+
 type FinGroupRow = {
   family_id: string
   key: string
@@ -5076,6 +5092,7 @@ export type FinanceTables = {
   fin_accounts: FinTable<FinAccountRow, "family_id" | "provider_account_id" | "name" | "type" | "owner_label">
   fin_groups: FinTable<FinGroupRow, "family_id" | "key" | "label">
   fin_purchases: FinTable<FinPurchaseRow, "family_id" | "item">
+  memory_pages: FinTable<MemoryPageRow, "family_id" | "slug" | "title" | "kind" | "version">
   fin_rules: FinTable<FinRuleRow, "family_id" | "match_text" | "group_key">
   fin_transactions: FinTable<FinTransactionRow, "family_id" | "account_id" | "provider_txn_id" | "posted_on" | "amount_cents" | "description" | "status">
   fin_debts: FinTable<FinDebtRow, "family_id" | "name" | "kind" | "owner_label">
@@ -5085,6 +5102,7 @@ export type FinanceTables = {
 }
 
 export type FinanceViews = {
+  v_memory_pages_current: FinView<MemoryPageRow>
   v_fin_monthly_by_group: FinView<{
     family_id: string; month: string; group_key: string; label: string
     is_household: boolean; spent_cents: number; limit_cents: number

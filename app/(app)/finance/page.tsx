@@ -1,6 +1,9 @@
 import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient, readAll } from "@/lib/finance/ui-server";
-import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type FlowRow, type GroupLine } from "@/lib/finance/ui";
+import { buildCallPrompt, daysSinceCall, sortAgentPages, type WikiPage } from "@/lib/finance/call";
+import { MoneyQuestions } from "@/components/finance/MoneyQuestions";
+import { WeeklyMoneyCall } from "@/components/finance/WeeklyMoneyCall";
+import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, nestGroups, shiftMonth, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
 import { GroupsSection, type GroupTxn } from "@/components/finance/GroupsSection";
@@ -88,6 +91,7 @@ export default async function FinancePage({
     recentRes,
     historyRes,
     purchasesRes,
+    wikiRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -189,6 +193,12 @@ export default async function FinancePage({
       .gte("return_by", addDays(today, -1))
       .order("return_by", { ascending: true })
       .limit(100),
+    supabase
+      .from("v_memory_pages_current")
+      .select("slug, title, kind, status, body, version, created_at, links")
+      .eq("family_id", familyId)
+      .or("slug.like.q-*,slug.like.money-call-*,kind.eq.goal")
+      .limit(300),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -367,6 +377,36 @@ export default async function FinancePage({
     .map((r) => ({ name: r.name, due_on: r.next_on, amount_cents: r.amount_cents, kind: r.kind, source: "recurring" as const }));
   const demands = [...saved, ...repeating].sort((a, b) => a.due_on.localeCompare(b.due_on) || b.amount_cents - a.amount_cents);
 
+  // Money agent: questions waiting, the weekly call -----------------------------
+  const agent = sortAgentPages((wikiRes.data ?? []) as WikiPage[]);
+  const { household: hhLines, householdSpentCents, householdLimitCents } = splitGroups(lines);
+  const overLines = nestGroups(hhLines)
+    .map((e) =>
+      e.kind === "line"
+        ? { label: e.line.label, spent_cents: e.line.spent_cents, limit_cents: e.line.limit_cents }
+        : { label: e.label, spent_cents: e.spent_cents, limit_cents: e.limit_cents }
+    )
+    .filter((o): o is { label: string; spent_cents: number; limit_cents: number } => o.limit_cents !== null && o.spent_cents > o.limit_cents);
+  const cardDebts = debts.filter((d) => d.kind === "credit_card" && lastSnapshots[d.id]);
+  const callPrompt = buildCallPrompt(
+    {
+      today,
+      spentCents: householdSpentCents,
+      limitCents: householdLimitCents,
+      over: month === currentMonth ? overLines : [],
+      cards: cardDebts.length
+        ? {
+            balanceCents: cardDebts.reduce((s2, d) => s2 + lastSnapshots[d.id].balance_cents, 0),
+            limitCents: cardDebts.reduce((s2, d) => s2 + (d.credit_limit_cents ?? 0), 0),
+          }
+        : null,
+      returnsDue: ((purchasesRes.data ?? []) as OpenPurchase[]).filter(
+        (p) => p.status === "open" && Date.parse(p.return_by) - Date.parse(today) <= 7 * 86_400_000
+      ).length,
+    },
+    agent
+  );
+
   const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today);
   const nextPay = recurring.find((r) => r.kind === "income" && r.next_on >= today) ?? null;
   const payDays = nextPay ? Math.round((Date.parse(nextPay.next_on) - Date.parse(today)) / 86_400_000) : null;
@@ -407,6 +447,20 @@ export default async function FinancePage({
         <p className="px-1 text-sm text-stone-500">{readError("return windows", purchasesRes.error)}</p>
       ) : (
         <ReturnWindows items={(purchasesRes.data ?? []) as OpenPurchase[]} today={today} />
+      )}
+
+      {wikiRes.error ? (
+        <p className="px-1 text-sm text-stone-500">{readError("the money agent's questions", wikiRes.error)}</p>
+      ) : (
+        <>
+          <MoneyQuestions questions={agent.open.map((q) => ({ slug: q.slug, title: q.title, body: q.body }))} />
+          <WeeklyMoneyCall
+            prompt={callPrompt}
+            calls={agent.calls.slice(0, 8).map((c) => ({ slug: c.slug, title: c.title, body: c.body }))}
+            daysSince={daysSinceCall(agent.calls, today)}
+            openQuestions={agent.open.length}
+          />
+        </>
       )}
 
       {historyRes.error ? (
