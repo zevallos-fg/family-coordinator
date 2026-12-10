@@ -325,3 +325,41 @@ describe("month params", () => {
     expect(shiftMonth("2026-12-01", 1)).toBe("2027-01-01");
   });
 });
+
+import { cashFlow, dayLabel, merchantName } from "./ui";
+
+describe("merchantName", () => {
+  it("names feed rows the way people say them", () => {
+    expect(merchantName("WHOLEFDS SSC #  12/05 #XXXXX2224 PURCHASE                   WHOLEFDS SSC #10   NORTH MIAMI   FL")).toBe("Whole Foods");
+    expect(merchantName("COSTCO WHSE #1  12/04 #XXXXX3470 PURCHASE                   COSTCO WHSE #1332  NORTH MIAMI   FL")).toBe("Costco");
+    expect(merchantName("NETFLIX.COM              NETFLIX.COM  CA")).toBe("Netflix");
+    expect(merchantName("Google 1Password Pass    650-2530000  CA")).toBe("1Password");
+    expect(merchantName("CHECKCARD  1205 HAPPY TIMES                                 MIAMI        FL XXXXX2963XXXXXXXXXX7397")).toBe("Happy Times");
+    expect(merchantName("PDLJ-BOOMERANG  12/05 #XXXXX2440 PURCHASE                   12500 BISCAYNE BL  NORTH MIAMI   FL")).not.toMatch(/X{3}|PURCHASE|FL$/);
+  });
+  it("keeps a clean counterparty", () => {
+    expect(merchantName("SQ *BLUE BOTTLE 123456789", "Blue Bottle Coffee")).toBe("Blue Bottle Coffee");
+  });
+});
+
+describe("cashFlow", () => {
+  it("leaves transfers out and signs money in and out", () => {
+    const f = cashFlow([
+      { amount_cents: 5000, group_key: "groceries" },
+      { amount_cents: -200000, group_key: "income" },
+      { amount_cents: 90000, group_key: "card_payment" },
+      { amount_cents: -1000, group_key: "shopping" },
+      { amount_cents: 700, group_key: null },
+    ]);
+    expect(f).toEqual({ inCents: 201000, outCents: 5700, netCents: 195300 });
+  });
+});
+
+describe("dayLabel", () => {
+  it("reads like a feed", () => {
+    expect(dayLabel("2026-12-09", "2026-12-09")).toBe("Today");
+    expect(dayLabel("2026-12-08", "2026-12-09")).toBe("Yesterday");
+    expect(dayLabel("2026-12-07", "2026-12-09")).toBe("Monday");
+    expect(dayLabel("2026-11-20", "2026-12-09")).toBe("Nov 20");
+  });
+});
