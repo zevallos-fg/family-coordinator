@@ -484,6 +484,15 @@ const BRANDS: Array<[RegExp, string]> = [
   [/FPL\b|FLORIDA POWER/i, "Florida Power & Light"],
   [/SETOYOTA|TOYOTA/i, "Toyota Financial"],
   [/DEPT EDUCATION|DEPT OF ED/i, "U.S. Department of Education"],
+  [/CITY NATL OF FL.*PAYROLL/i, "Payroll · City National"],
+  [/TRUIST PAY/i, "Truist Pay"],
+  [/LEMONADE/i, "Lemonade"],
+  [/SYNCHRONY/i, "Synchrony Bank"],
+  [/ROCKET MONEY/i, "Rocket Money"],
+  [/BRGHTWHL|BRIGHTWHEEL/i, "Brightwheel"],
+  [/YOUTUBE/i, "YouTube Premium"],
+  [/HULU/i, "Hulu"],
+  [/OBSIDIAN/i, "Obsidian"],
 ];
 
 const titleCase = (s: string) =>
@@ -513,7 +522,7 @@ export function merchantName(description: string, counterparty?: string | null):
 export type FlowRow = { amount_cents: number; group_key: string | null };
 
 /** Groups that move money between our own accounts: not money in or out. */
-export const TRANSFER_GROUP_KEYS = ["card_payment", "not_spending", "investment", "pass_through"] as const;
+export const TRANSFER_GROUP_KEYS = ["card_payment", "not_spending", "investment", "pass_through", "ignored"] as const;
 
 /**
  * Money in and out for a set of rows, transfers left out. Positive amounts are

@@ -4,6 +4,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
 import { addDays, localDate } from "./normalize";
 import type { NormalizedTxn } from "./normalize";
+import { learnCategories, type KnownRow, type OpenRow } from "./learn";
 import {
   balanceToCents,
   fetchAccounts,
@@ -43,6 +44,8 @@ export interface FamilyResult {
   enrollments: EnrollmentResult[];
   rulesApplied: number | null;
   rulesError?: string;
+  /** Ungrouped feed rows placed from history (group_source 'default', so a rule can still override). */
+  learned?: number;
 }
 
 const CHUNK = 500;
@@ -323,9 +326,52 @@ export async function syncEnrollments(
     } else {
       fam.rulesApplied = typeof data === "number" ? data : null;
     }
+    // What the rules left ungrouped, history can usually place.
+    try {
+      fam.learned = await applyLearned(admin, familyId);
+    } catch (e) {
+      console.error("[finance/sync] learning from history failed", { familyId, error: sanitize(e) });
+    }
     out.push(fam);
   }
   return out;
+}
+
+/** Place ungrouped feed rows from a year of decided history. */
+async function applyLearned(admin: Db, familyId: string): Promise<number> {
+  const since = addDays(localDate(new Date()), -365);
+  const [knownRes, openRes] = await Promise.all([
+    admin
+      .from("fin_transactions")
+      .select("description, counterparty, group_key")
+      .eq("family_id", familyId)
+      .in("group_source", ["manual", "rule"])
+      .not("group_key", "is", null)
+      .gte("posted_on", since)
+      .limit(10000),
+    admin
+      .from("fin_transactions")
+      .select("id, description, counterparty")
+      .eq("family_id", familyId)
+      .is("group_key", null)
+      .limit(2000),
+  ]);
+  if (knownRes.error) dbFail("could not read decided history", knownRes.error);
+  if (openRes.error) dbFail("could not read ungrouped transactions", openRes.error);
+  const picks = learnCategories((knownRes.data ?? []) as KnownRow[], (openRes.data ?? []) as OpenRow[]);
+  const byGroup = new Map<string, string[]>();
+  for (const p of picks) (byGroup.get(p.group_key) ?? byGroup.set(p.group_key, []).get(p.group_key)!).push(p.id);
+  let n = 0;
+  for (const [group_key, ids] of byGroup) {
+    const { error } = await admin
+      .from("fin_transactions")
+      .update({ group_key, group_source: "default" })
+      .in("id", ids)
+      .is("group_key", null);
+    if (error) dbFail("could not save learned categories", error);
+    n += ids.length;
+  }
+  return n;
 }
 
 export function summarize(families: readonly FamilyResult[]) {

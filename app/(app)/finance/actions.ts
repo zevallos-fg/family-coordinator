@@ -324,6 +324,38 @@ export async function setTransactionGroup(
   }
 }
 
+/**
+ * Put several transactions in one group at once (bulk edit, and Ignore, which
+ * files them under "Ignored" so they leave the budget and cash flow). Stops at
+ * the first failure and says how many were done.
+ */
+export async function setTransactionsGroup(
+  txnIds: string[],
+  groupKey: string
+): Promise<ActionResult<{ updated: number }>> {
+  try {
+    if (!Array.isArray(txnIds) || txnIds.length === 0 || txnIds.length > 200 || !txnIds.every((id) => UUID.test(id))) {
+      return err("invalid_input", "Pick between 1 and 200 transactions.", "bad ids");
+    }
+    if (!GROUP_KEY.test(groupKey)) return err("invalid_input", "Pick a category from the list.", `group=${groupKey}`);
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    let updated = 0;
+    for (const id of txnIds) {
+      const { error } = await ctx.supabase.rpc("fn_fin_set_group", { p_txn_id: id, p_group_key: groupKey });
+      if (error) {
+        revalidatePath(PATH);
+        return dbFailure("setTransactionsGroup", `file all of them (${updated} of ${txnIds.length} done)`, error);
+      }
+      updated++;
+    }
+    revalidatePath(PATH);
+    return ok({ updated });
+  } catch (e) {
+    return unexpected("setTransactionsGroup", e);
+  }
+}
+
 /** Set a group's monthly limit in dollars; blank clears it ("no limit set"). */
 export async function setGroupLimit(
   groupKey: string,

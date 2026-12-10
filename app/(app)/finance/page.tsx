@@ -8,6 +8,13 @@ import { NeedsReview } from "@/components/finance/NeedsReview";
 import { ChecksSection } from "@/components/finance/ChecksSection";
 import { AccountsSection } from "@/components/finance/AccountsSection";
 import { CashFlowCard } from "@/components/finance/CashFlowCard";
+import { UpcomingCard } from "@/components/finance/UpcomingCard";
+import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
+import { AccountTotals } from "@/components/finance/AccountTotals";
+import { CardUtilization } from "@/components/finance/CardUtilization";
+import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
+import { addDays } from "@/lib/finance/normalize";
+import Link from "next/link";
 import { RecentTransactions, type RecentTxn } from "@/components/finance/RecentTransactions";
 import { ImportSection } from "@/components/finance/ImportSection";
 import type {
@@ -77,6 +84,7 @@ export default async function FinancePage({
     monthTxnsRes,
     flowRes,
     recentRes,
+    historyRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -159,6 +167,13 @@ export default async function FinancePage({
       .order("posted_on", { ascending: false })
       .order("created_at", { ascending: false })
       .limit(60),
+    // Seven months of history for finding bills and paychecks that repeat.
+    supabase
+      .from("fin_transactions")
+      .select("posted_on, amount_cents, description, counterparty, group_key")
+      .eq("family_id", familyId)
+      .gte("posted_on", addDays(today, -210))
+      .limit(5000),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -307,11 +322,38 @@ export default async function FinancePage({
     rawAccounts.map((a) => [a.id, a.name.replace(/\s*-\s*\d{3,4}\s*\(\d{3,4}\)\s*$/, "").replace(/\s*\.{3}\d{4}$/, "")])
   );
 
+  // Upcoming, totals, breakdown ----------------------------------------------
+  const recurring = historyRes.error ? [] : detectRecurring((historyRes.data ?? []) as HistoryRow[], today);
+  const live = rawAccounts.filter((a) => a.balance_cents !== null && a.status === "open");
+  const checkingLive = live.filter((a) => a.type === "depository").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
+  const cardsLive = live.filter((a) => a.type === "credit").reduce((s2, a) => s2 + (a.balance_cents ?? 0), 0);
+  // An imported account the feed now also reports is one account, not two.
+  const last4 = (x: string | null) => (x ? x.replace(/\D/g, "").padStart(4, "0").slice(-4) : null);
+  const feedKeys = new Set(rawAccounts.filter((a) => a.provider_account_id.startsWith("sf:")).map((a) => `${a.type}|${last4(a.last_four)}`));
+  const distinctAccounts = rawAccounts.filter(
+    (a) => a.status === "open" && !(a.provider_account_id.startsWith("import:") && feedKeys.has(`${a.type}|${last4(a.last_four)}`))
+  ).length;
+  const transfer = new Set(["card_payment", "not_spending", "investment", "pass_through", "ignored", "income"]);
+  const monthRows = (monthTxnsRes.data ?? []) as Array<GroupTxn & { group_key: string }>;
+  const largest: BreakdownTxn[] = monthRows
+    .filter((t) => t.amount_cents > 0 && !transfer.has(t.group_key) && t.group_key !== "interest_fees")
+    .sort((a, b) => b.amount_cents - a.amount_cents)
+    .slice(0, 3);
+  const fees: BreakdownTxn[] = monthRows.filter((t) => t.group_key === "interest_fees" && t.amount_cents > 0).slice(0, 5);
+  const categorySpend = lines
+    .filter((l) => !l.is_excluded && l.spent_cents !== 0)
+    .map((l) => ({ key: l.key, label: l.label, spent_cents: l.spent_cents }));
+
   return (
     <div className="mx-auto max-w-md space-y-6 pb-4">
       <header>
-        <h1 className="text-lg font-medium text-stone-800">Money</h1>
-        <p className="mt-0.5 text-xs text-stone-500">Cash flow and the budget first, then recent spending, debt, what&apos;s due, and the checks.</p>
+        <div className="flex items-center justify-between">
+          <h1 className="text-lg font-medium text-stone-800">Money</h1>
+          <Link href="/finance/search" className="rounded-full px-3 py-1 text-xs text-stone-600 ring-1 ring-stone-200 active:bg-stone-100" data-testid="finance-search-link">
+            Search
+          </Link>
+        </div>
+        <p className="mt-0.5 text-xs text-stone-500">Cash flow, what&apos;s coming, the budget, then where it went.</p>
       </header>
 
       <CashFlowCard
@@ -320,6 +362,14 @@ export default async function FinancePage({
         monthLabel={monthLabel}
         error={readError("this month's cash flow", flowRes.error)}
       />
+
+      <AccountTotals checkingCents={checkingLive} cardCents={cardsLive} reporting={live.length} total={distinctAccounts} />
+
+      {historyRes.error ? (
+        <p className="px-1 text-sm text-stone-500">{readError("history for upcoming bills", historyRes.error)}</p>
+      ) : (
+        <UpcomingCard items={recurring} checkingCents={live.some((a) => a.type === "depository") ? checkingLive : null} today={today} />
+      )}
 
       <GroupsSection
         lines={lines}
@@ -331,6 +381,8 @@ export default async function FinancePage({
         txnError={readError("this month's transactions", monthTxnsRes.error)}
       />
 
+      <SpendingBreakdown categories={categorySpend} largest={largest} fees={fees} today={today} monthLabel={monthLabel} />
+
       {recentRes.error ? (
         <p className="px-1 text-sm text-stone-500">{readError("recent transactions", recentRes.error)}</p>
       ) : (
@@ -340,6 +392,8 @@ export default async function FinancePage({
           today={today}
         />
       )}
+
+      <CardUtilization debts={debts} lastSnapshots={lastSnapshots} />
 
       <DebtSection
         summary={summaryRes.data?.[0] ?? null}
