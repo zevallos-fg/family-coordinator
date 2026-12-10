@@ -14,6 +14,7 @@ import {
   monthFromParam,
   shiftMonth,
   splitGroups,
+  nestGroups,
   limitStatus,
   localDate,
   monthStart,
@@ -384,5 +385,39 @@ describe("spendSeries", () => {
     expect(s.spentCents).toBe(1500);
     expect(s.lastSameDayCents).toBe(4000);
     expect(s.lastMonth[29]).toBe(13000);
+  });
+});
+
+describe("nestGroups", () => {
+  const g = (key: string, spent: number, limit: number | null): GroupLine => ({
+    key, label: key, is_household: true, is_excluded: false, sort: 0, spent_cents: spent, limit_cents: limit,
+  });
+
+  it("rolls children into one parent line, in place of the first child", () => {
+    const r = nestGroups([
+      g("housing", 100, 200),
+      g("education", 1000, 1100),
+      g("kids", 500, 800),
+      g("evaluna", 90, null),
+      g("groceries", 10, 20),
+      g("shopping", 300, 900),
+      g("shopping_f", 40, 70),
+      g("gifts", 0, null),
+    ]);
+    expect(r.map((e) => (e.kind === "line" ? e.line.key : e.label))).toEqual(["housing", "Kids", "groceries", "Shopping"]);
+    const kids = r[1];
+    expect(kids.kind).toBe("parent");
+    if (kids.kind === "parent") {
+      expect(kids.spent_cents).toBe(1590);
+      expect(kids.limit_cents).toBe(1900);
+      expect(kids.children.map((c) => c.key)).toEqual(["education", "kids", "evaluna"]);
+    }
+  });
+
+  it("leaves a lone child as a plain line and a limitless parent at null", () => {
+    const r = nestGroups([g("gifts", 5, null), g("dining", 1, 2)]);
+    expect(r[0]).toEqual({ kind: "line", line: g("gifts", 5, null) });
+    const r2 = nestGroups([g("gifts", 5, null), g("christmas_2026", 7, null)]);
+    expect(r2[0].kind === "parent" && r2[0].limit_cents).toBeNull();
   });
 });

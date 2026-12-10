@@ -14,6 +14,8 @@ import {
   monthLabel,
   shortDate,
   splitGroups,
+  nestGroups,
+  PARENT_ICON_KEY,
   type GroupLine,
 } from "@/lib/finance/ui";
 import { Card, Empty, FALLING_TEXT, LoadError, Section, inputClass, primaryButton, secondaryButton } from "./parts";
@@ -89,9 +91,23 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
 
             <Card>
               <ul className="divide-y divide-stone-100">
-                {household.map((l) => (
-                  <GroupRow key={l.key} line={l} txns={txnsByGroup[l.key] ?? []} onLocal={setLocal} />
-                ))}
+                {nestGroups(household).map((e) =>
+                  e.kind === "line" ? (
+                    <GroupRow key={e.line.key} line={e.line} txns={txnsByGroup[e.line.key] ?? []} onLocal={setLocal} />
+                  ) : (
+                    <ParentRow
+                      key={`parent-${e.label}`}
+                      label={e.label}
+                      spent={e.spent_cents}
+                      limit={e.limit_cents}
+                      count={e.children.reduce((n, c) => n + (txnsByGroup[c.key]?.length ?? 0), 0)}
+                    >
+                      {e.children.map((c) => (
+                        <GroupRow key={c.key} line={c} txns={txnsByGroup[c.key] ?? []} onLocal={setLocal} />
+                      ))}
+                    </ParentRow>
+                  )
+                )}
               </ul>
             </Card>
 
@@ -142,6 +158,68 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
       <p className="text-[11px] uppercase tracking-wide text-stone-500">{label}</p>
       <p className={`mt-0.5 font-mono text-lg tabular-nums ${tone ?? "text-stone-800"}`}>{value}</p>
     </div>
+  );
+}
+
+/** A parent line (Kids, Shopping): the sums, opening to its categories. */
+function ParentRow({
+  label,
+  spent,
+  limit,
+  count,
+  children,
+}: {
+  label: string;
+  spent: number;
+  limit: number | null;
+  count: number;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const status = limitStatus(spent, limit);
+  const pct = limit && limit > 0 ? Math.min(100, Math.max(0, (spent / limit) * 100)) : 0;
+  const warn = status === "over" || status === "near";
+  const panelId = `parent-panel-${label.toLowerCase()}`;
+  return (
+    <li data-testid={`parent-${label.toLowerCase()}`}>
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        aria-controls={panelId}
+        className="w-full px-4 py-3 text-left active:bg-stone-50"
+      >
+        <div className="flex items-baseline justify-between gap-3">
+          <span className="flex min-w-0 items-center gap-2">
+            <span aria-hidden className={`text-xs text-stone-400 transition-transform ${open ? "rotate-90" : ""}`}>
+              ›
+            </span>
+            <CategoryIcon groupKey={PARENT_ICON_KEY[label] ?? null} size={28} />
+            <span className="truncate text-[15px] font-semibold text-stone-800">{label}</span>
+          </span>
+          <span className="shrink-0 font-mono text-[15px] tabular-nums text-stone-800">
+            {formatCents(spent, { whole: true })}
+            {limit !== null && <span className="text-xs text-stone-500"> / {formatCents(limit, { whole: true })}</span>}
+          </span>
+        </div>
+        {limit !== null && (
+          <div className="ml-4 mt-2 h-1.5 overflow-hidden rounded-full bg-stone-100" aria-hidden>
+            <div className={`h-full rounded-full ${warn ? "bg-amber-600" : "bg-stone-400"}`} style={{ width: `${status === "over" ? 100 : pct}%` }} />
+          </div>
+        )}
+        <p className={`ml-4 mt-1 text-xs ${warn ? "text-amber-700" : "text-stone-500"}`}>
+          {status === "no_limit" && "No limit set"}
+          {(status === "under" || status === "near") && `${formatCents((limit ?? 0) - spent, { whole: true })} left`}
+          {status === "over" && `Over by ${formatCents(spent - (limit ?? 0), { whole: true })}`}
+          <span className="text-stone-400"> · {count === 1 ? "1 item" : `${count} items`}</span>
+        </p>
+      </button>
+      {open && (
+        <ul id={panelId} className="divide-y divide-stone-100 border-t border-stone-100 bg-stone-50/40 pl-4">
+          {children}
+        </ul>
+      )}
+    </li>
   );
 }
 

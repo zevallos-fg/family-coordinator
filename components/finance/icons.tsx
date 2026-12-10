@@ -75,6 +75,8 @@ const CATEGORY: Record<string, { icon: LucideIcon; tint: string }> = {
   pass_through: { icon: ArrowLeftRight, tint: "#94a3b8" },
   ignored: { icon: EyeOff, tint: "#94a3b8" },
   christmas_2026: { icon: Gift, tint: "#ef4444" },
+  evaluna: { icon: Baby, tint: "#c084fc" },
+  misc_income: { icon: CircleDollarSign, tint: "#8fd6a6" },
 };
 
 export function CategoryIcon({ groupKey, size = 32 }: { groupKey: string | null; size?: number }) {
