@@ -260,6 +260,56 @@ export function splitGroups(lines: GroupLine[]): {
   return { household, separate, householdSpentCents, householdLimitCents };
 }
 
+/**
+ * Categories that roll up under one line on the Money page. Display only:
+ * each child keeps its own key, rules and limit; the parent shows the sums.
+ */
+export const GROUP_PARENTS: Record<string, string> = {
+  education: "Kids",
+  kids: "Kids",
+  evaluna: "Kids",
+  shopping: "Shopping",
+  shopping_f: "Shopping",
+  shopping_y: "Shopping",
+  gifts: "Shopping",
+  christmas_2026: "Shopping",
+};
+
+/** The icon a parent line borrows from one of its categories. */
+export const PARENT_ICON_KEY: Record<string, string> = { Kids: "kids", Shopping: "shopping" };
+
+export type GroupEntry =
+  | { kind: "line"; line: GroupLine }
+  | { kind: "parent"; label: string; spent_cents: number; limit_cents: number | null; children: GroupLine[] };
+
+/**
+ * Folds child categories into their parent line, keeping the order the lines
+ * came in (a parent sits where its first child was). A parent with a single
+ * child present stays a plain line. Limit is the sum of the children that
+ * have one; null when none do.
+ */
+export function nestGroups(lines: GroupLine[]): GroupEntry[] {
+  const out: GroupEntry[] = [];
+  const parents = new Map<string, Extract<GroupEntry, { kind: "parent" }>>();
+  for (const line of lines) {
+    const label = GROUP_PARENTS[line.key];
+    if (!label) {
+      out.push({ kind: "line", line });
+      continue;
+    }
+    let p = parents.get(label);
+    if (!p) {
+      p = { kind: "parent", label, spent_cents: 0, limit_cents: null, children: [] };
+      parents.set(label, p);
+      out.push(p);
+    }
+    p.children.push(line);
+    p.spent_cents += line.spent_cents;
+    if (line.limit_cents !== null) p.limit_cents = (p.limit_cents ?? 0) + line.limit_cents;
+  }
+  return out.map((e) => (e.kind === "parent" && e.children.length === 1 ? { kind: "line", line: e.children[0] } : e));
+}
+
 export type LimitStatus = "no_limit" | "under" | "near" | "over";
 
 /** "near" from 90% of the limit. A $0 limit with any spend is over. */
