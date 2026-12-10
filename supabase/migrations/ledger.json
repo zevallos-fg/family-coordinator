@@ -68,6 +68,10 @@
     {
       "version": "20261210030000",
       "name": "finance_apply_rules_definer"
+    },
+    {
+      "version": "20261210040000",
+      "name": "finance_seed_only_new"
     }
   ]
 }

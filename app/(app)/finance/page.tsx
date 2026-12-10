@@ -1,12 +1,14 @@
 import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient } from "@/lib/finance/ui-server";
-import { checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type GroupLine } from "@/lib/finance/ui";
+import { cashFlow, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
 import { GroupsSection, type GroupTxn } from "@/components/finance/GroupsSection";
 import { NeedsReview } from "@/components/finance/NeedsReview";
 import { ChecksSection } from "@/components/finance/ChecksSection";
 import { AccountsSection } from "@/components/finance/AccountsSection";
+import { CashFlowCard } from "@/components/finance/CashFlowCard";
+import { RecentTransactions, type RecentTxn } from "@/components/finance/RecentTransactions";
 import { ImportSection } from "@/components/finance/ImportSection";
 import type {
   AccountOption,
@@ -73,6 +75,8 @@ export default async function FinancePage({
     reviewRes,
     unmatchedRes,
     monthTxnsRes,
+    flowRes,
+    recentRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -140,6 +144,21 @@ export default async function FinancePage({
       .order("posted_on", { ascending: false })
       .order("amount_cents", { ascending: false })
       .limit(3000),
+    // Every row of the month, grouped or not, for money in and out.
+    supabase
+      .from("fin_transactions")
+      .select("amount_cents, group_key")
+      .eq("family_id", familyId)
+      .gte("posted_on", month)
+      .lt("posted_on", nextMonthStart)
+      .limit(5000),
+    supabase
+      .from("fin_transactions")
+      .select("id, posted_on, amount_cents, description, counterparty, status, account_id, group_key")
+      .eq("family_id", familyId)
+      .order("posted_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(60),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -268,12 +287,39 @@ export default async function FinancePage({
     account_label: accountLabel.get(t.account_id) ?? null,
   }));
 
+  // Cash flow and recent ---------------------------------------------------
+  const flow = cashFlow((flowRes.data ?? []) as FlowRow[]);
+  const monthLabel = month === currentMonth
+    ? "this month"
+    : new Date(`${month}T12:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
+  const groupLabel = new Map(groups.map((g) => [g.key, g.label]));
+  const recent: RecentTxn[] = (recentRes.data ?? []).map((t) => ({
+    id: t.id,
+    posted_on: t.posted_on,
+    amount_cents: t.amount_cents,
+    description: t.description,
+    counterparty: t.counterparty,
+    status: t.status,
+    account_id: t.account_id,
+    group_label: t.group_key ? groupLabel.get(t.group_key) ?? t.group_key : null,
+  }));
+  const shortAccount = new Map(
+    rawAccounts.map((a) => [a.id, a.name.replace(/\s*-\s*\d{3,4}\s*\(\d{3,4}\)\s*$/, "").replace(/\s*\.{3}\d{4}$/, "")])
+  );
+
   return (
     <div className="mx-auto max-w-md space-y-6 pb-4">
       <header>
         <h1 className="text-lg font-medium text-stone-800">Money</h1>
-        <p className="mt-0.5 text-xs text-stone-500">The budget first, then debt, what&apos;s due, and the checks.</p>
+        <p className="mt-0.5 text-xs text-stone-500">Cash flow and the budget first, then recent spending, debt, what&apos;s due, and the checks.</p>
       </header>
+
+      <CashFlowCard
+        inCents={flow.inCents}
+        outCents={flow.outCents}
+        monthLabel={monthLabel}
+        error={readError("this month's cash flow", flowRes.error)}
+      />
 
       <GroupsSection
         lines={lines}
@@ -284,6 +330,16 @@ export default async function FinancePage({
         txnsByGroup={txnsByGroup}
         txnError={readError("this month's transactions", monthTxnsRes.error)}
       />
+
+      {recentRes.error ? (
+        <p className="px-1 text-sm text-stone-500">{readError("recent transactions", recentRes.error)}</p>
+      ) : (
+        <RecentTransactions
+          txns={recent}
+          accounts={rawAccounts.map((a) => ({ id: a.id, label: shortAccount.get(a.id) ?? a.name }))}
+          today={today}
+        />
+      )}
 
       <DebtSection
         summary={summaryRes.data?.[0] ?? null}

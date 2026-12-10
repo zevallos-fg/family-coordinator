@@ -261,6 +261,11 @@ check("bankforge is_household=false; not_spending, pass_through is_excluded",
   ]), flags);
 const again = await one(`select fn_fin_seed_groups($1) as g, fn_fin_seed_rules($1) as r`, [FAM_A]);
 check("seed functions are idempotent (second run inserts 0)", again.g === 0 && again.r === 0, again);
+await q(`update fin_rules set group_key = 'shopping' where family_id = $1 and match_text = 'NETFLIX'`, [FAM_A]);
+const reseed = await one(`select fn_fin_seed_rules($1) as r,
+  (select count(*)::int from fin_rules where family_id = $1 and match_text = 'NETFLIX') as netflix`, [FAM_A]);
+check("a family with groups is not re-seeded (a re-pointed rule stays single)", reseed.r === 0 && reseed.netflix === 1, reseed);
+await q(`update fin_rules set group_key = 'subscriptions' where family_id = $1 and match_text = 'NETFLIX'`, [FAM_A]);
 
 // ── Enrollment and Vault ─────────────────────────────────────────────────────
 console.log("\nEnrollment token path");

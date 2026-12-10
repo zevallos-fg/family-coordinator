@@ -456,3 +456,86 @@ export function shiftMonth(month: string, delta: number): string {
   const d = new Date(Date.UTC(y, m - 1 + delta, 1));
   return d.toISOString().slice(0, 10);
 }
+
+// ---------------------------------------------------------------------------
+// Merchant names and cash flow (the Personal Finance-style cards)
+// ---------------------------------------------------------------------------
+
+/** Brands whose bank spelling is far from the name people use. First match wins. */
+const BRANDS: Array<[RegExp, string]> = [
+  [/WHOLEFDS|WHOLE FOODS/i, "Whole Foods"],
+  [/COSTCO GAS/i, "Costco Gas"],
+  [/COSTCO/i, "Costco"],
+  [/1PASSWORD/i, "1Password"],
+  [/NETFLIX/i, "Netflix"],
+  [/AMZN|AMAZON/i, "Amazon"],
+  [/PUBLIX/i, "Publix"],
+  [/TRADER JOE/i, "Trader Joe's"],
+  [/STARBUCKS/i, "Starbucks"],
+  [/SPOTIFY/i, "Spotify"],
+  [/APPLE\.COM\/BILL/i, "Apple"],
+  [/UBER\s*\*?\s*EATS/i, "Uber Eats"],
+  [/UBER/i, "Uber"],
+  [/LYFT/i, "Lyft"],
+  [/TARGET/i, "Target"],
+  [/WALGREENS/i, "Walgreens"],
+  [/CVS/i, "CVS"],
+  [/HOME DEPOT/i, "Home Depot"],
+  [/FPL\b|FLORIDA POWER/i, "Florida Power & Light"],
+  [/SETOYOTA|TOYOTA/i, "Toyota Financial"],
+  [/DEPT EDUCATION|DEPT OF ED/i, "U.S. Department of Education"],
+];
+
+const titleCase = (s: string) =>
+  s.toLowerCase().replace(/\b([a-z])([a-z']*)/g, (_, a: string, b: string) => a.toUpperCase() + b);
+
+/**
+ * The merchant as a person would say it: "Whole Foods", not
+ * "WHOLEFDS SSC #  12/05 #XXXXX2224 PURCHASE  WHOLEFDS SSC #10  NORTH MIAMI  FL".
+ * Display only; rules still match the raw text.
+ */
+export function merchantName(description: string, counterparty?: string | null): string {
+  for (const [re, name] of BRANDS) if (re.test(description) || (counterparty && re.test(counterparty))) return name;
+  const cp = counterparty?.trim();
+  if (cp && cp !== description.trim() && cp.length <= 40 && !/X{4,}|\d{6,}/.test(cp)) return cp;
+  let raw = description;
+  // Bank of America card rows: "<short> MM/DD #XXXXX1234 PURCHASE   <name>   <city>   <ST>"
+  const boa = /\d{2}\/\d{2}\s+#X+\d*\s+PURCHASE\s+(.*)$/i.exec(raw);
+  if (boa) raw = boa[1];
+  // Trailing "   CITY   ST" (and any masked card tail after it) goes.
+  raw = raw.replace(/\s{2,}[A-Z][A-Z .'-]*\s{2,}[A-Z]{2}(\s+X[\dX]+)?\s*$/, "");
+  let s = cleanDescription(raw);
+  s = s.replace(/\s*#\s*\d*\s*/g, " ").replace(/\s+\d{3,}\b.*$/, "").replace(/^PDLJ-/i, "").replace(/\s{2,}/g, " ").trim();
+  if (!s) return cleanDescription(description);
+  return s === s.toUpperCase() ? titleCase(s) : s;
+}
+
+export type FlowRow = { amount_cents: number; group_key: string | null };
+
+/** Groups that move money between our own accounts: not money in or out. */
+export const TRANSFER_GROUP_KEYS = ["card_payment", "not_spending", "investment", "pass_through"] as const;
+
+/**
+ * Money in and out for a set of rows, transfers left out. Positive amounts are
+ * money out (the app's sign), negative are money in. Both come back positive.
+ */
+export function cashFlow(rows: FlowRow[]): { inCents: number; outCents: number; netCents: number } {
+  let inCents = 0;
+  let outCents = 0;
+  for (const r of rows) {
+    if (r.group_key && (TRANSFER_GROUP_KEYS as readonly string[]).includes(r.group_key)) continue;
+    if (r.amount_cents < 0) inCents += -r.amount_cents;
+    else outCents += r.amount_cents;
+  }
+  return { inCents, outCents, netCents: inCents - outCents };
+}
+
+/** "Today", "Yesterday", a weekday within the week, else "Dec 2". */
+export function dayLabel(isoDate: string, today: string): string {
+  const diff = Math.round((Date.parse(today) - Date.parse(isoDate)) / 86_400_000);
+  if (diff === 0) return "Today";
+  if (diff === 1) return "Yesterday";
+  const d = new Date(`${isoDate}T12:00:00Z`);
+  if (diff > 1 && diff < 7) return d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
