@@ -168,3 +168,13 @@ describe("Rocket Money category fallback", () => {
     for (const r of SEED_RULES) expect(valid.has(r.group_key)).toBe(true);
   });
 });
+
+import { ruleMatches as ruleMatchesSpacing } from "./groups";
+
+describe("rule spacing", () => {
+  it("treats runs of spaces in bank text as one", () => {
+    const rule = { match_text: "ZELLE TO RENATO", group_key: "housing", priority: 100, owner_label: null, account_type: null, amount_cents: null, id: "r" };
+    const txn = { description: "ZELLE TO  RENATO ON 12/07 REF # X", owner_label: "Household", account_type: "depository", amount_cents: 92000 };
+    expect(ruleMatchesSpacing(rule as never, txn as never)).toBe(true);
+  });
+});

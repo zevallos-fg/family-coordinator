@@ -72,6 +72,10 @@
     {
       "version": "20261210040000",
       "name": "finance_seed_only_new"
+    },
+    {
+      "version": "20261210050000",
+      "name": "finance_rules_spacing"
     }
   ]
 }
