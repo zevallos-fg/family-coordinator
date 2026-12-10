@@ -41,6 +41,9 @@ type Props = {
   txnError: string | null;
   /** The Spent / Budget / Left row; off when the page header already shows the same three numbers. */
   showSummary?: boolean;
+  /** A picture shown above the rows (the spending ring) and the colour of each top-level row's slice. */
+  chart?: React.ReactNode;
+  colors?: Record<string, string>;
 };
 
 /**
@@ -48,7 +51,7 @@ type Props = {
  * that opens to show the transactions behind its total. Interest & fees and
  * BankForge sit in their own card, never inside the household total.
  */
-export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsByGroup, txnError, showSummary = true }: Props) {
+export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsByGroup, txnError, showSummary = true, chart, colors = {} }: Props) {
   // Limits edited here show at once; the server copy catches up on refresh.
   const [overrides, setOverrides] = useState<Record<string, number | null>>({});
   const withOverrides = lines.map((l) => (l.key in overrides ? { ...l, limit_cents: overrides[l.key] } : l));
@@ -91,13 +94,16 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
           <>
             {showSummary && <Summary spent={householdSpentCents} limit={householdLimitCents} />}
 
+            <div className={chart ? "lg:grid lg:grid-cols-[220px_1fr] lg:items-start lg:gap-4" : ""}>
+            {chart && <Card className="mb-3 p-4 lg:sticky lg:top-4 lg:mb-0">{chart}</Card>}
             <Card>
               <ul className="divide-y divide-stone-100">
                 {nestGroups(household).map((e) =>
                   e.kind === "line" ? (
-                    <GroupRow key={e.line.key} line={e.line} txns={txnsByGroup[e.line.key] ?? []} onLocal={setLocal} />
+                    <GroupRow key={e.line.key} line={e.line} txns={txnsByGroup[e.line.key] ?? []} onLocal={setLocal} dot={colors[e.line.key]} />
                   ) : (
                     <ParentRow
+                      dot={colors[PARENT_ICON_KEY[e.label] ?? e.label]}
                       key={`parent-${e.label}`}
                       label={e.label}
                       spent={e.spent_cents}
@@ -112,6 +118,7 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
                 )}
               </ul>
             </Card>
+            </div>
 
             {separate.length > 0 && (
               <Card>
@@ -165,12 +172,14 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: str
 
 /** A parent line (Kids, Shopping): the sums, opening to its categories. */
 function ParentRow({
+  dot,
   label,
   spent,
   limit,
   count,
   children,
 }: {
+  dot?: string;
   label: string;
   spent: number;
   limit: number | null;
@@ -196,6 +205,7 @@ function ParentRow({
             <span aria-hidden className={`text-xs text-stone-400 transition-transform ${open ? "rotate-90" : ""}`}>
               ›
             </span>
+            {dot && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: dot }} aria-hidden />}
             <CategoryIcon groupKey={PARENT_ICON_KEY[label] ?? null} size={28} />
             <span className="truncate text-[15px] font-semibold text-stone-800">{label}</span>
           </span>
@@ -229,7 +239,9 @@ function GroupRow({
   line,
   txns,
   onLocal,
+  dot,
 }: {
+  dot?: string;
   line: GroupLine;
   txns: GroupTxn[];
   onLocal: (key: string, cents: number | null) => void;
@@ -299,6 +311,7 @@ function GroupRow({
             <span aria-hidden className={`text-xs text-stone-400 transition-transform ${open ? "rotate-90" : ""}`}>
               ›
             </span>
+            {dot && <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: dot }} aria-hidden />}
             <CategoryIcon groupKey={line.key} size={28} />
             <span className="truncate text-[15px] font-medium text-stone-800">{line.label}</span>
           </span>

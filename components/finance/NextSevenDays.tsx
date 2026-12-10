@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { formatCents } from "@/lib/finance/ui";
 import type { WeekPlan, WeekItem } from "@/lib/finance/week";
 import { Card, FALLING_TEXT, RISING_TEXT } from "./parts";
@@ -12,18 +13,33 @@ const dayDiff = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse
 const weekday = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
 const when = (today: string, d: string) => {
   const n = dayDiff(today, d);
-  return n <= 0 ? "Today" : n === 1 ? "Tomorrow" : weekday(d);
+  return n <= 0 ? "Today" : n === 1 ? "Tomorrow" : n < 7 ? weekday(d) : `${weekday(d)} ${shortDay(d)}`;
 };
-const shortDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+function shortDay(d: string) {
+  return new Date(`${d}T12:00:00Z`).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+}
 
 /**
  * The week between now and the next paychecks, in one card: three numbers
  * (each opens to show what makes it up), the week as a strip, and what repeats
  * after it. Replaces the separate "Next 7 days" and "Coming up" cards.
  */
-export function NextSevenDays({ plan, cardDebt }: { plan: WeekPlan; cardDebt: { balanceCents: number; cards: number } | null }) {
+export function NextSevenDays({
+  plans,
+  initialDays = 7,
+  cardDebt,
+  moreHref,
+}: {
+  plans: { 7: WeekPlan; 14: WeekPlan };
+  initialDays?: 7 | 14;
+  cardDebt: { balanceCents: number; cards: number } | null;
+  /** Where "Cash flow ›" goes; the overview links to the cash flow page. */
+  moreHref?: string;
+}) {
+  const [days, setDays] = useState<7 | 14>(initialDays);
+  const plan = plans[days];
   const [open, setOpen] = useState<Tile | null>(null);
-  const [showLater, setShowLater] = useState(false);
+  const [showLater, setShowLater] = useState(true);
   const short = plan.afterCents !== null && plan.afterCents < 0;
   const toggle = (t: Tile) => setOpen((o) => (o === t ? null : t));
   const all = [...plan.out, ...plan.pay];
@@ -50,14 +66,39 @@ export function NextSevenDays({ plan, cardDebt }: { plan: WeekPlan; cardDebt: { 
     <Card className="p-4">
       <div data-testid="next-seven-days">
         <div className="flex items-baseline justify-between gap-2">
-          <h2 className="text-sm font-medium text-stone-800">Next 7 days</h2>
-          {plan.nextPay && (
-            <span className="text-xs text-stone-500">
-              Payday {dayDiff(plan.today, plan.nextPay.next_on) <= 0 ? "today" : weekday(plan.nextPay.next_on)}{" "}
-              <span className={`tabular-nums ${FALLING_TEXT}`}>+{formatCents(plan.nextPay.amount_cents, { whole: true })}</span>
-            </span>
-          )}
+          <h2 className="text-sm font-medium text-stone-800">
+            {moreHref ? (
+              <Link href={moreHref} className="hover:underline">
+                Next {days} days <span className="text-stone-400">›</span>
+              </Link>
+            ) : (
+              `Next ${days} days`
+            )}
+          </h2>
+          <span className="flex rounded-full bg-stone-100 p-0.5 text-[11px]" role="group" aria-label="How far ahead">
+            {([7, 14] as const).map((d) => (
+              <button
+                key={d}
+                type="button"
+                onClick={() => {
+                  setDays(d);
+                  setOpen(null);
+                }}
+                aria-pressed={days === d}
+                data-testid={`week-span-${d}`}
+                className={`rounded-full px-2.5 py-0.5 ${days === d ? "bg-white text-stone-800 shadow-sm" : "text-stone-500"}`}
+              >
+                {d === 7 ? "1 week" : "2 weeks"}
+              </button>
+            ))}
+          </span>
         </div>
+        {plan.nextPay && (
+          <p className="mt-0.5 text-xs text-stone-500">
+            Next payday {dayDiff(plan.today, plan.nextPay.next_on) <= 0 ? "today" : `${weekday(plan.nextPay.next_on)} ${shortDay(plan.nextPay.next_on)}`}{" "}
+            <span className={`tabular-nums ${FALLING_TEXT}`}>+{formatCents(plan.nextPay.amount_cents, { whole: true })}</span> · {plan.nextPay.name}
+          </p>
+        )}
 
         <div className="mt-3 grid grid-cols-3 gap-2">
           {tile("cash", "Cash on hand", plan.cashCents === null ? "—" : formatCents(plan.cashCents, { whole: true }), "text-stone-800")}
@@ -155,11 +196,11 @@ export function NextSevenDays({ plan, cardDebt }: { plan: WeekPlan; cardDebt: { 
 
         {plan.later.length > 0 && (
           <div className="mt-2 border-t border-stone-100 pt-2">
-            <button type="button" onClick={() => setShowLater((s) => !s)} aria-expanded={showLater} className="text-xs text-stone-500">
-              {showLater ? "Hide" : "After this week"} · {plan.later.length} repeating
+            <button type="button" onClick={() => setShowLater((s) => !s)} aria-expanded={showLater} className="text-xs text-stone-500" data-testid="week-later-toggle">
+              After {days === 7 ? "this week" : "these 2 weeks"} · {plan.later.length} repeating {showLater ? "▾" : "▸"}
             </button>
             {showLater && (
-              <ul className="mt-1 divide-y divide-stone-100">
+              <ul data-testid="week-later" className="mt-1 divide-y divide-stone-100">
                 {plan.later.map((i) => (
                   <li key={`${i.name}-${i.next_on}-${i.amount_cents}`} className="flex items-center justify-between gap-3 py-1.5 text-sm">
                     <span className="w-14 shrink-0 text-xs text-stone-500">{shortDay(i.next_on)}</span>

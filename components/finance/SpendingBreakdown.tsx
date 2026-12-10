@@ -8,6 +8,46 @@ export type BreakdownTxn = { id: string; posted_on: string; amount_cents: number
 // Distinct hues that stay readable on the dark card; the legend carries names too.
 const COLORS = ["#60a5fa", "#f97316", "#a78bfa", "#34d399", "#f472b6", "#facc15", "#94a3b8"];
 
+/** Ring slices: the six biggest categories plus "Everything else", each with its color. */
+export function ringSlices(categories: CategorySpend[]) {
+  const positive = categories.filter((c) => c.spent_cents > 0).sort((a, b) => b.spent_cents - a.spent_cents);
+  const total = positive.reduce((s, c) => s + c.spent_cents, 0);
+  const top = positive.slice(0, 6);
+  const rest = positive.slice(6).reduce((s, c) => s + c.spent_cents, 0);
+  const slices = rest > 0 ? [...top, { key: "_rest", label: "Everything else", spent_cents: rest }] : top;
+  const colorOf: Record<string, string> = {};
+  slices.forEach((sl, i) => (colorOf[sl.key] = COLORS[i % COLORS.length]));
+  for (const c of positive.slice(6)) colorOf[c.key] = COLORS[6];
+  return { slices, total, colorOf };
+}
+
+/** Just the ring with the total inside: the picture at the top of the budget. */
+export function SpendingRing({ categories, size = 160 }: { categories: CategorySpend[]; size?: number }) {
+  const { slices, total } = ringSlices(categories);
+  const R = 42;
+  const C = 2 * Math.PI * R;
+  const starts = slices.map((_, i) => slices.slice(0, i).reduce((sum, x) => sum + x.spent_cents, 0));
+  return (
+    <div className="relative mx-auto" style={{ height: size, width: size }} data-testid="spending-ring">
+      <svg viewBox="0 0 100 100" className="-rotate-90" style={{ height: size, width: size }} aria-hidden>
+        <circle cx="50" cy="50" r={R} fill="none" stroke="currentColor" strokeWidth="10" className="text-stone-100" />
+        {slices.map((sl, i) => {
+          const len = total ? (sl.spent_cents / total) * C : 0;
+          const off = total ? (starts[i] / total) * C : 0;
+          return (
+            <circle key={sl.key} cx="50" cy="50" r={R} fill="none" stroke={COLORS[i % COLORS.length]} strokeWidth="10"
+              strokeDasharray={`${Math.max(len - 1, 0.5)} ${C}`} strokeDashoffset={-off} />
+          );
+        })}
+      </svg>
+      <span className="absolute inset-0 flex flex-col items-center justify-center">
+        <span className="text-xl font-semibold tabular-nums text-stone-800">{formatCents(total, { whole: true })}</span>
+        <span className="text-[11px] text-stone-500">spent</span>
+      </span>
+    </div>
+  );
+}
+
 /**
  * Spending by category this month as a ring with the total inside, the top
  * categories with their share, then the largest purchases and the fees and
@@ -20,7 +60,10 @@ export function SpendingBreakdown({
   fees,
   today,
   monthLabel,
+  only,
 }: {
+  /** "where": just the largest purchases and fees (the ring and legend live in the budget). */
+  only?: "where";
   categories: CategorySpend[];
   largest: BreakdownTxn[];
   fees: BreakdownTxn[];
@@ -56,8 +99,8 @@ export function SpendingBreakdown({
   return (
     <Card className="p-4">
       <div data-testid="spending-breakdown">
-        <h2 className="text-sm font-medium text-stone-800">Spending by category {monthLabel}</h2>
-        {total === 0 ? (
+        <h2 className="text-sm font-medium text-stone-800">{only === "where" ? `Where it went ${monthLabel}` : `Spending by category ${monthLabel}`}</h2>
+        {only === "where" ? null : total === 0 ? (
           <p className="mt-2 text-sm text-stone-500">No spending recorded yet.</p>
         ) : (
           <>
