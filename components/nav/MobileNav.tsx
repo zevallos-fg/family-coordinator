@@ -7,13 +7,15 @@ import { SpendIndicator } from "./SpendIndicator";
 import { InstallPrompt } from "./InstallPrompt";
 import { QuickCaptureSheet } from "@/components/capture/QuickCaptureSheet";
 
-// Home, Kids, Plan — the three rooms used daily — plus capture in the middle
+// Home, Kids, Plan and Money — the rooms used daily — plus capture in the middle
 // and More. More is grouped the way Home is, so everything has the same address
 // in both places.
 const PRIMARY = [
   { href: "/home", label: "Home", icon: "M3 11l9-7 9 7M5 10v10h14V10" },
   { href: "/baby", label: "Kids", icon: "M9 10h.01M15 10h.01M9.5 15a3.5 3.5 0 005 0M12 3a9 9 0 100 18 9 9 0 000-18z" },
   { href: "/plan", label: "Plan", icon: "M7 3v4M17 3v4M4 9h16M5 5h14a1 1 0 011 1v13a1 1 0 01-1 1H5a1 1 0 01-1-1V6a1 1 0 011-1z" },
+  // Money is used daily now (budget, bills, the bank feed), so it gets a tab.
+  { href: "/finance", label: "Money", icon: "M12 3v18M16.5 7.5c0-1.7-2-3-4.5-3s-4.5 1.3-4.5 3 2 2.6 4.5 3 4.5 1.3 4.5 3-2 3-4.5 3-4.5-1.3-4.5-3" },
 ];
 
 /** The two places people reach for most from More, as big buttons at the top. */

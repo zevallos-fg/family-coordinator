@@ -8,7 +8,7 @@ import { UNDO_DURATION_MS } from "@/lib/undo";
 import { setGroupLimit } from "@/app/(app)/finance/actions";
 import {
   centsToInput,
-  cleanDescription,
+  merchantName,
   formatCents,
   limitStatus,
   monthLabel,
@@ -17,6 +17,7 @@ import {
   type GroupLine,
 } from "@/lib/finance/ui";
 import { Card, Empty, FALLING_TEXT, LoadError, Section, inputClass, primaryButton, secondaryButton } from "./parts";
+import { CategoryIcon } from "./icons";
 
 export type GroupTxn = {
   id: string;
@@ -214,10 +215,11 @@ function GroupRow({
         className="w-full px-4 py-3 text-left active:bg-stone-50"
       >
         <div className="flex items-baseline justify-between gap-3">
-          <span className="flex min-w-0 items-baseline gap-2">
+          <span className="flex min-w-0 items-center gap-2">
             <span aria-hidden className={`text-xs text-stone-400 transition-transform ${open ? "rotate-90" : ""}`}>
               ›
             </span>
+            <CategoryIcon groupKey={line.key} size={28} />
             <span className="truncate text-[15px] font-medium text-stone-800">{line.label}</span>
           </span>
           <span className="shrink-0 font-mono text-[15px] tabular-nums text-stone-800">
@@ -250,7 +252,7 @@ function GroupRow({
                 <li key={t.id} className="flex items-baseline justify-between gap-3 py-2">
                   <span className="w-12 shrink-0 text-xs tabular-nums text-stone-500">{shortDate(t.posted_on)}</span>
                   <span className="min-w-0 flex-1 truncate text-sm text-stone-700" title={t.description}>
-                    {cleanDescription(t.description, t.counterparty)}
+                    {merchantName(t.description, t.counterparty)}
                   </span>
                   <span className={`shrink-0 font-mono text-sm tabular-nums ${t.amount_cents < 0 ? FALLING_TEXT : "text-stone-800"}`}>
                     {t.amount_cents < 0 ? `+${formatCents(-t.amount_cents)}` : formatCents(t.amount_cents)}

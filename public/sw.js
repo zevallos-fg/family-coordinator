@@ -16,7 +16,9 @@
 // Signing out (or landing on /login for any reason) empties the page cache, so
 // a signed-out phone keeps no copy of family pages.
 
-const VERSION = "v2";
+// v3 (2026-12-10): drops page copies from before Home's Money card linked to
+// Money; a slow Home load had been falling back to that older copy.
+const VERSION = "v3";
 const STATIC_CACHE = `static-${VERSION}`;
 const PAGE_CACHE = `pages-${VERSION}`;
 const PAGE_TIMEOUT_MS = 3500;

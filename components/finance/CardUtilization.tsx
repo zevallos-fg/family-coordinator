@@ -1,6 +1,7 @@
 import { formatCents } from "@/lib/finance/ui";
 import { Card } from "./parts";
 import type { DebtRow, LastSnapshot } from "./types";
+import { MerchantAvatar } from "./icons";
 
 /** Credit-bureau bands for card usage. */
 const BANDS = [
@@ -98,7 +99,8 @@ export function CardUtilization({ debts, lastSnapshots }: { debts: DebtRow[]; la
         <ul className="mt-3 divide-y divide-stone-100">
           {owing.map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-2 py-2">
-              <span className="min-w-0">
+              <MerchantAvatar name={c.name} size={32} />
+              <span className="min-w-0 flex-1">
                 <span className="block truncate text-sm text-stone-800">{c.name}</span>
                 <span className="block text-[11px] text-stone-500">
                   {c.owner} · {formatCents(c.balance, { whole: true })} of {formatCents(c.limit, { whole: true })}

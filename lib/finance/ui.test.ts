@@ -363,3 +363,26 @@ describe("dayLabel", () => {
     expect(dayLabel("2026-11-20", "2026-12-09")).toBe("Nov 20");
   });
 });
+
+import { spendSeries } from "./ui";
+
+describe("spendSeries", () => {
+  it("compares this month to date with last month on the same day", () => {
+    const s = spendSeries(
+      [
+        { posted_on: "2026-12-01", amount_cents: 1000, group_key: "groceries" },
+        { posted_on: "2026-12-03", amount_cents: 500, group_key: null },
+        { posted_on: "2026-12-03", amount_cents: 90000, group_key: "card_payment" },
+        { posted_on: "2026-11-02", amount_cents: 4000, group_key: "dining" },
+        { posted_on: "2026-11-20", amount_cents: 9000, group_key: "dining" },
+        { posted_on: "2026-11-15", amount_cents: -480000, group_key: "income" },
+      ],
+      "2026-12-01",
+      "2026-12-03"
+    );
+    expect(s.thisMonth).toEqual([1000, 1000, 1500]);
+    expect(s.spentCents).toBe(1500);
+    expect(s.lastSameDayCents).toBe(4000);
+    expect(s.lastMonth[29]).toBe(13000);
+  });
+});

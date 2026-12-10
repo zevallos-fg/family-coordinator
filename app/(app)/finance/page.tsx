@@ -1,6 +1,6 @@
 import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient } from "@/lib/finance/ui-server";
-import { cashFlow, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type FlowRow, type GroupLine } from "@/lib/finance/ui";
+import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, shiftMonth, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
 import { GroupsSection, type GroupTxn } from "@/components/finance/GroupsSection";
@@ -12,6 +12,7 @@ import { UpcomingCard } from "@/components/finance/UpcomingCard";
 import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
 import { AccountTotals } from "@/components/finance/AccountTotals";
 import { CardUtilization } from "@/components/finance/CardUtilization";
+import { SpendHeader } from "@/components/finance/SpendHeader";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
 import { addDays } from "@/lib/finance/normalize";
 import Link from "next/link";
@@ -344,6 +345,11 @@ export default async function FinancePage({
     .filter((l) => !l.is_excluded && l.spent_cents !== 0)
     .map((l) => ({ key: l.key, label: l.label, spent_cents: l.spent_cents }));
 
+  const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today);
+  const nextPay = recurring.find((r) => r.kind === "income" && r.next_on >= today) ?? null;
+  const payDays = nextPay ? Math.round((Date.parse(nextPay.next_on) - Date.parse(today)) / 86_400_000) : null;
+  const paydayLabel = nextPay ? (payDays === 0 ? "Payday today" : `Payday in ${payDays} day${payDays === 1 ? "" : "s"}`) : null;
+
   return (
     <div className="mx-auto max-w-md space-y-6 pb-4">
       <header>
@@ -355,6 +361,8 @@ export default async function FinancePage({
         </div>
         <p className="mt-0.5 text-xs text-stone-500">Cash flow, what&apos;s coming, the budget, then where it went.</p>
       </header>
+
+      {month === currentMonth && !historyRes.error && <SpendHeader {...series} paydayLabel={paydayLabel} />}
 
       <CashFlowCard
         inCents={flow.inCents}

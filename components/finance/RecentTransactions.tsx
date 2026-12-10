@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { dayLabel, formatCents, merchantName } from "@/lib/finance/ui";
 import { Card, FALLING_TEXT } from "./parts";
+import { MerchantAvatar } from "./icons";
 
 export type RecentTxn = {
   id: string;
@@ -64,9 +65,7 @@ export function RecentTransactions({
             const credit = t.amount_cents < 0;
             return (
               <li key={t.id} className="flex items-center gap-3 py-2.5">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-stone-100 text-sm font-medium text-stone-600" aria-hidden>
-                  {name.charAt(0).toUpperCase()}
-                </span>
+                <MerchantAvatar name={name} />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm text-stone-800">{name}</span>
                   <span className="block truncate text-[11px] text-stone-500">

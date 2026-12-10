@@ -548,3 +548,44 @@ export function dayLabel(isoDate: string, today: string): string {
   if (diff > 1 && diff < 7) return d.toLocaleDateString("en-US", { weekday: "long", timeZone: "UTC" });
   return d.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
 }
+
+/** Groups that are not spending: transfers, card payments, paychecks, ignored rows. */
+const NOT_SPEND = new Set<string>([...TRANSFER_GROUP_KEYS, "income"]);
+
+/**
+ * Cumulative spending by day for this month (to today) and last month (whole
+ * month), for the "Current spend" sparkline, plus last month's figure on the
+ * same day so the two compare like for like. Refunds net off; transfers,
+ * card payments and paychecks are left out.
+ */
+export function spendSeries(rows: FlowRow[] & Array<{ posted_on: string }>, month: string, today: string) {
+  const prev = (() => {
+    const [y, m] = month.split("-").map(Number);
+    return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
+  })();
+  const daysIn = (first: string) => {
+    const [y, m] = first.split("-").map(Number);
+    return new Date(Date.UTC(y, m, 0)).getUTCDate();
+  };
+  const thisDays = daysIn(month);
+  const prevDays = daysIn(prev);
+  const cur = new Array(thisDays).fill(0);
+  const old = new Array(prevDays).fill(0);
+  for (const r of rows) {
+    if (r.group_key && NOT_SPEND.has(r.group_key)) continue;
+    const day = Number(r.posted_on.slice(8, 10)) - 1;
+    if (r.posted_on.startsWith(month.slice(0, 7))) cur[day] += r.amount_cents;
+    else if (r.posted_on.startsWith(prev.slice(0, 7))) old[day] += r.amount_cents;
+  }
+  const todayIdx = today.startsWith(month.slice(0, 7)) ? Number(today.slice(8, 10)) - 1 : thisDays - 1;
+  const cum = (xs: number[]) => xs.reduce<number[]>((acc, x, i) => (acc.push((acc[i - 1] ?? 0) + x), acc), []);
+  const thisMonth = cum(cur).slice(0, todayIdx + 1);
+  const lastMonth = cum(old);
+  return {
+    thisMonth,
+    lastMonth,
+    spentCents: thisMonth[thisMonth.length - 1] ?? 0,
+    lastSameDayCents: lastMonth[Math.min(todayIdx, prevDays - 1)] ?? 0,
+    daysInMonth: thisDays,
+  };
+}
