@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { setTransactionsGroup } from "@/app/(app)/finance/actions";
 import { dayLabel, formatCents, merchantName } from "@/lib/finance/ui";
 import { Card, FALLING_TEXT } from "./parts";
+import { MerchantAvatar } from "./icons";
 
 export type SearchTxn = {
   id: string;
@@ -130,6 +131,7 @@ export function TransactionSearch({
               <li key={t.id}>
                 <label className="flex items-center gap-3 py-2.5">
                   <input type="checkbox" checked={picked.has(t.id)} onChange={() => toggle(t.id)} className="h-4 w-4 accent-amber-700" />
+                  <MerchantAvatar name={merchantName(t.description, t.counterparty)} size={32} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm text-stone-800">{merchantName(t.description, t.counterparty)}</span>
                     <span className="block truncate text-[11px] text-stone-500">

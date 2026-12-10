@@ -1,5 +1,6 @@
 import { dayLabel, formatCents, merchantName } from "@/lib/finance/ui";
 import { Card } from "./parts";
+import { CategoryIcon, MerchantAvatar } from "./icons";
 
 export type CategorySpend = { key: string; label: string; spent_cents: number };
 export type BreakdownTxn = { id: string; posted_on: string; amount_cents: number; description: string; counterparty: string | null };
@@ -43,7 +44,8 @@ export function SpendingBreakdown({
 
   const row = (t: BreakdownTxn) => (
     <li key={t.id} className="flex items-center justify-between gap-2 py-1.5 text-xs">
-      <span className="min-w-0">
+      <MerchantAvatar name={merchantName(t.description, t.counterparty)} size={28} />
+      <span className="min-w-0 flex-1">
         <span className="block truncate text-stone-800">{merchantName(t.description, t.counterparty)}</span>
         <span className="block text-[11px] text-stone-500">{dayLabel(t.posted_on, today)}</span>
       </span>
@@ -86,6 +88,7 @@ export function SpendingBreakdown({
                 <li key={s.key} className="flex items-center justify-between gap-2 text-xs">
                   <span className="flex min-w-0 items-center gap-2">
                     <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: COLORS[i % COLORS.length] }} aria-hidden />
+                    {s.key !== "_rest" && <CategoryIcon groupKey={s.key} size={22} />}
                     <span className="truncate text-stone-800">{s.label}</span>
                     <span className="text-stone-500">{Math.round((s.spent_cents / total) * 100)}%</span>
                   </span>
