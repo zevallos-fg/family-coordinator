@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { PiggyBank } from "lucide-react";
-import { financeClient } from "@/lib/finance/ui-server";
+import { financeClient, readAll } from "@/lib/finance/ui-server";
 import { addDays } from "@/lib/finance/normalize";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
 import { dayLabel, formatCents, localDate, merchantName, monthStart, spendSeries, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
@@ -28,12 +28,16 @@ export async function MoneyCard({ familyId }: { familyId: string }) {
       .select("key, label, is_household, is_excluded, monthly_limit_cents, sort")
       .eq("family_id", familyId),
     supabase.from("v_fin_monthly_by_group").select("group_key, spent_cents").eq("family_id", familyId).eq("month", month),
-    supabase
-      .from("fin_transactions")
-      .select("posted_on, amount_cents, description, counterparty, group_key")
-      .eq("family_id", familyId)
-      .gte("posted_on", addDays(today, -210))
-      .limit(5000),
+    readAll<{ posted_on: string; amount_cents: number; description: string; counterparty: string | null; group_key: string | null }>((from, to) =>
+      supabase
+        .from("fin_transactions")
+        .select("posted_on, amount_cents, description, counterparty, group_key")
+        .eq("family_id", familyId)
+        .gte("posted_on", addDays(today, -210))
+        .order("posted_on", { ascending: false })
+        .order("id", { ascending: true })
+        .range(from, to)
+    ),
     supabase
       .from("fin_transactions")
       .select("id, posted_on, amount_cents, description, counterparty, status")
