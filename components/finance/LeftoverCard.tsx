@@ -69,7 +69,7 @@ export function LeftoverCard({
                   {b.label}
                   <span className="text-[11px] text-stone-500">
                     {" "}
-                    {b.limitCents ? `${formatCents(b.spentCents, { whole: true })} of ${formatCents(b.limitCents, { whole: true })}` : "no budget set"}
+                    {b.limitCents !== null ? `${formatCents(b.spentCents, { whole: true })} of ${formatCents(b.limitCents, { whole: true })}` : "no budget set"}
                   </span>
                 </span>
                 <span className={`shrink-0 tabular-nums ${RISING_TEXT}`}>−{formatCents(b.overCents, { whole: true })}</span>
@@ -86,7 +86,7 @@ export function LeftoverCard({
             {income.map((i) => (
               <Row
                 key={i.name}
-                label={`${i.name} pay${i.receivedCents >= i.expectedCents ? "" : `, ${formatCents(i.receivedCents, { whole: true })} in so far`}`}
+                label={`${/pay/i.test(i.name) ? i.name : `${i.name} pay`}${i.receivedCents >= i.expectedCents ? "" : `, ${formatCents(i.receivedCents, { whole: true })} in so far`}`}
                 value={`+${formatCents(Math.max(i.expectedCents, i.receivedCents))}`}
                 tone={FALLING_TEXT}
               />
