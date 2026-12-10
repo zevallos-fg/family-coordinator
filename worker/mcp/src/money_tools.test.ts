@@ -86,7 +86,7 @@ describe("add_money_rule and add_budget_category", () => {
   it("creates a new category once, and sets a limit on an existing one", async () => {
     const { db, calls } = fakeDb();
     const made = await run("add_budget_category", db, { name: "Christmas 2026", monthly_limit: 500 });
-    expect(made).toMatchObject({ created: true, key: "christmas_2026", monthly_limit: "$500.00" });
+    expect(made).toMatchObject({ created: true, key: "christmas_2026", monthly_limit: "$500.00" }); // gitleaks:allow (a category key, not a credential)
     const upd = await run("add_budget_category", db, { name: "shopping & home", monthly_limit: 1200 });
     expect(upd).toMatchObject({ updated: true, key: "shopping" });
     expect(calls.updates).toHaveLength(1);
