@@ -535,6 +535,7 @@ const BRANDS: Array<[RegExp, string]> = [
   [/SETOYOTA|TOYOTA/i, "Toyota Financial"],
   [/DEPT EDUCATION|DEPT OF ED/i, "U.S. Department of Education"],
   [/CITY NATL OF FL.*PAYROLL/i, "Payroll · City National"],
+  [/NU NORTH AMERICA.*PAYROLL/i, "Payroll · Nubank"],
   [/TRUIST PAY/i, "Truist Pay"],
   [/LEMONADE/i, "Lemonade"],
   [/SYNCHRONY/i, "Synchrony Bank"],
