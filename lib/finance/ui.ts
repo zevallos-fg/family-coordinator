@@ -600,7 +600,6 @@ export function dayLabel(isoDate: string, today: string): string {
 }
 
 /** Groups that are not spending: transfers, card payments, paychecks, ignored rows. */
-const NOT_SPEND = new Set<string>([...TRANSFER_GROUP_KEYS, "income"]);
 
 /**
  * Cumulative spending by day for this month (to today) and last month (whole
@@ -608,7 +607,27 @@ const NOT_SPEND = new Set<string>([...TRANSFER_GROUP_KEYS, "income"]);
  * same day so the two compare like for like. Refunds net off; transfers,
  * card payments and paychecks are left out.
  */
-export function spendSeries(rows: FlowRow[] & Array<{ posted_on: string }>, month: string, today: string) {
+/**
+ * The keys that count as household spending: exactly the lines in the
+ * budget's household total (not excluded, not Fees & Interest or Business).
+ * Every "spent" figure on the Money page and Home uses this one set, so the
+ * header, the budget and the breakdown always agree.
+ */
+export function budgetSpendKeys(lines: GroupLine[]): Set<string> {
+  return new Set(splitGroups(lines).household.map((l) => l.key));
+}
+
+/**
+ * Cumulative household spending by day for a month and the month before,
+ * counting only rows in `counted` (see budgetSpendKeys). Refunds in a counted
+ * category net against it, as they do in the budget.
+ */
+export function spendSeries(
+  rows: FlowRow[] & Array<{ posted_on: string }>,
+  month: string,
+  today: string,
+  counted: Set<string>
+) {
   const prev = (() => {
     const [y, m] = month.split("-").map(Number);
     return new Date(Date.UTC(y, m - 2, 1)).toISOString().slice(0, 10);
@@ -622,7 +641,7 @@ export function spendSeries(rows: FlowRow[] & Array<{ posted_on: string }>, mont
   const cur = new Array(thisDays).fill(0);
   const old = new Array(prevDays).fill(0);
   for (const r of rows) {
-    if (r.group_key && NOT_SPEND.has(r.group_key)) continue;
+    if (!r.group_key || !counted.has(r.group_key)) continue;
     const day = Number(r.posted_on.slice(8, 10)) - 1;
     if (r.posted_on.startsWith(month.slice(0, 7))) cur[day] += r.amount_cents;
     else if (r.posted_on.startsWith(prev.slice(0, 7))) old[day] += r.amount_cents;

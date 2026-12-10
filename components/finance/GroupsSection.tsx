@@ -39,6 +39,8 @@ type Props = {
   nextParam: string | null;
   txnsByGroup: Record<string, GroupTxn[]>;
   txnError: string | null;
+  /** The Spent / Budget / Left row; off when the page header already shows the same three numbers. */
+  showSummary?: boolean;
 };
 
 /**
@@ -46,7 +48,7 @@ type Props = {
  * that opens to show the transactions behind its total. Interest & fees and
  * BankForge sit in their own card, never inside the household total.
  */
-export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsByGroup, txnError }: Props) {
+export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsByGroup, txnError, showSummary = true }: Props) {
   // Limits edited here show at once; the server copy catches up on refresh.
   const [overrides, setOverrides] = useState<Record<string, number | null>>({});
   const withOverrides = lines.map((l) => (l.key in overrides ? { ...l, limit_cents: overrides[l.key] } : l));
@@ -87,7 +89,7 @@ export function GroupsSection({ lines, error, month, prevParam, nextParam, txnsB
       ) : (
         !error && (
           <>
-            <Summary spent={householdSpentCents} limit={householdLimitCents} />
+            {showSummary && <Summary spent={householdSpentCents} limit={householdLimitCents} />}
 
             <Card>
               <ul className="divide-y divide-stone-100">

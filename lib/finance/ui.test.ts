@@ -379,10 +379,12 @@ describe("spendSeries", () => {
         { posted_on: "2026-11-15", amount_cents: -480000, group_key: "income" },
       ],
       "2026-12-01",
-      "2026-12-03"
+      "2026-12-03",
+      new Set(["groceries", "dining"])
     );
-    expect(s.thisMonth).toEqual([1000, 1000, 1500]);
-    expect(s.spentCents).toBe(1500);
+    // Unsorted (null) rows, card payments and income never count as spending.
+    expect(s.thisMonth).toEqual([1000, 1000, 1000]);
+    expect(s.spentCents).toBe(1000);
     expect(s.lastSameDayCents).toBe(4000);
     expect(s.lastMonth[29]).toBe(13000);
   });

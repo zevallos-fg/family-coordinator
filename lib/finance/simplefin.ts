@@ -16,10 +16,13 @@ import { localDate, type AccountType, type NormalizedTxn } from "./normalize";
 /** Only SimpleFIN's own hosts may be claimed or fetched. Stops a pasted token from aiming the server elsewhere. */
 const ALLOWED_HOST = /(^|\.)simplefin\.org$/i;
 const TIMEOUT_MS = 30_000;
-/** Bridge requests are limited to a 90-day window; ask for a little less. */
-// The bridge serves 90 days and counts the range in its own time zone, so 89
-// still came back "exceeds limit of 90 days and was capped". 85 leaves room.
-export const MAX_WINDOW_DAYS = 85;
+/**
+ * How far back each sync asks the bridge for. The bridge now warns past 45 days
+ * ("exceeds recommended range of 45 days ... may be capped"), and older history
+ * is already stored (CSV imports, earlier syncs), so 45 keeps the warning off.
+ * A bank linked later gets its last 45 days; older months come from a CSV import.
+ */
+export const MAX_WINDOW_DAYS = 45;
 
 export class SimpleFinError extends Error {
   constructor(

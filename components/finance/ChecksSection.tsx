@@ -33,6 +33,11 @@ export function ChecksSection({ unmatched, unmatchedError, stale, coverageError,
               Every Bancolombia wire has a matching transfer out within 5 days, and every transfer out has its wire.
             </p>
           ) : (
+            <details className="mt-1">
+              <summary className="cursor-pointer text-xs text-amber-700">
+                {unmatched.length} unmatched since {unmatched.map((u) => u.posted_on ?? "").filter(Boolean).sort()[0] ? shortDate(unmatched.map((u) => u.posted_on ?? "").filter(Boolean).sort()[0]) : "earlier"}
+                {" · "}newest {unmatched.map((u) => u.posted_on ?? "").filter(Boolean).sort().slice(-1)[0] ? shortDate(unmatched.map((u) => u.posted_on ?? "").filter(Boolean).sort().slice(-1)[0]) : "unknown"}
+              </summary>
             <ul className="mt-2 space-y-2">
               {unmatched.map((u) => {
                 const inbound = u.direction === "inbound";
@@ -48,6 +53,7 @@ export function ChecksSection({ unmatched, unmatchedError, stale, coverageError,
                 );
               })}
             </ul>
+            </details>
           )}
         </div>
 

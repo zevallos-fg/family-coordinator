@@ -90,6 +90,16 @@ export function DebtSection({
   const unranked = visibleDebts.filter((d) => !rankedIds.has(d.id));
   const paidOff = unranked.filter((d) => (lastSnapshots[d.id]?.balance_cents ?? 1) <= 0);
   const notReturned = unranked.filter((d) => !paidOff.includes(d));
+  const [showAll, setShowAll] = useState(false);
+  const [showPaid, setShowPaid] = useState(false);
+  const aprKnown = ranked.filter((p) => p.apr_bps !== null && p.apr_bps !== undefined).length;
+  const orderNote =
+    aprKnown === 0
+      ? "No APRs saved yet, so this is smallest balance first. Save each card's APR to switch to highest rate first."
+      : aprKnown < ranked.length
+        ? "Highest APR first; debts without an APR come after, smallest balance first. Extra money goes to the top one."
+        : "Highest APR first. Extra money goes to the top one.";
+  const TOP = 3;
 
   const direction = debtDirection(summary?.change_cents, summary?.prev_total_balance_cents);
   const isCurrent = summary?.as_of_month?.slice(0, 7) === currentMonth.slice(0, 7);
@@ -195,7 +205,7 @@ export function DebtSection({
 
       <Card>
         <p className="border-b border-stone-100 px-4 py-2 text-[11px] text-stone-500">
-          Payoff order: highest APR first. Extra money goes to the top one.
+          Payoff order: {orderNote}
         </p>
         {ranked.length === 0 && notReturned.length === 0 ? (
           paidOff.length > 0 ? (
@@ -205,7 +215,7 @@ export function DebtSection({
           )
         ) : (
           <ol className="divide-y divide-stone-100">
-            {ranked.map((p, i) => {
+            {(showAll ? ranked : ranked.slice(0, TOP)).map((p, i) => {
               const debt = debtById.get(p.debt_id as string)!;
               return (
                 <DebtLine
@@ -220,7 +230,7 @@ export function DebtSection({
                 />
               );
             })}
-            {notReturned.map((debt) => (
+            {(showAll ? notReturned : []).map((debt) => (
               <DebtLine
                 key={debt.id}
                 position={null}
@@ -234,7 +244,26 @@ export function DebtSection({
             ))}
           </ol>
         )}
+        {ranked.length + notReturned.length > TOP && (
+          <button
+            type="button"
+            onClick={() => setShowAll((v) => !v)}
+            className="w-full border-t border-stone-100 px-4 py-2 text-left text-xs text-stone-500"
+            data-testid="debts-show-all"
+          >
+            {showAll ? "Show the top 3" : `Show all ${ranked.length + notReturned.length} debts`}
+          </button>
+        )}
         {paidOff.length > 0 && (
+          <button
+            type="button"
+            onClick={() => setShowPaid((v) => !v)}
+            className="w-full border-t border-stone-100 px-4 py-2 text-left text-xs text-stone-500"
+          >
+            {showPaid ? "Hide paid off" : `${paidOff.length} paid off`}
+          </button>
+        )}
+        {paidOff.length > 0 && showPaid && (
           <ul className="divide-y divide-stone-100 border-t border-stone-100">
             {paidOff.map((debt) => (
               <li key={debt.id} className="flex items-center justify-between gap-3 px-4 py-2.5">

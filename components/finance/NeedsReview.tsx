@@ -63,6 +63,8 @@ export function NeedsReview({ txns, total, groups, error }: Props) {
     });
   }
 
+  if (!error && visible.length === 0 && (remaining ?? 0) === 0) return null;
+
   return (
     <Section
       title="Needs review"
