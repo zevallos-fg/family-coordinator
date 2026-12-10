@@ -45,8 +45,6 @@ export interface FamilyResult {
   rulesError?: string;
 }
 
-/** Re-read this many days before the last sync, so pending rows that post late are caught. */
-const RESYNC_OVERLAP_DAYS = 10;
 const CHUNK = 500;
 export const SIMPLEFIN_ACCOUNT_PREFIX = "sf:";
 
@@ -59,19 +57,38 @@ function dbFail(step: string, error: { message?: string } | null): never {
 }
 
 /**
- * The first day to ask the bridge for. After a sync: the last sync minus the
- * overlap. First sync: the day after the newest imported transaction, so CSV
- * history and the feed don't double count; never more than the bridge's
- * 90-day window.
+ * The first day to ask the bridge for: always the whole 90-day window. Rows are
+ * upserted by id, so re-reading is harmless, and a bank linked later gets its
+ * full history on its first sync instead of only the days since the last one.
  */
-export function syncStartDate(today: string, lastSyncedAt: string | null, lastImportedOn: string | null): string {
-  const floor = addDays(today, -MAX_WINDOW_DAYS);
-  const wanted = lastSyncedAt
-    ? addDays(lastSyncedAt.slice(0, 10), -RESYNC_OVERLAP_DAYS)
-    : lastImportedOn
-      ? addDays(lastImportedOn, 1)
-      : floor;
-  return wanted < floor ? floor : wanted > today ? today : wanted;
+export function syncStartDate(today: string): string {
+  return addDays(today, -MAX_WINDOW_DAYS);
+}
+
+/** An account loaded from CSV history: its type, last four and newest row. */
+export interface ImportedAccount {
+  type: string;
+  last_four: string | null;
+  newest_on: string | null;
+}
+
+const four = (s: string | null | undefined) => (s ? s.replace(/\D/g, "").padStart(4, "0").slice(-4) : null);
+
+/**
+ * The last day the CSV history already covers for this feed account, or null.
+ * A feed account matches an imported one with the same type and last four
+ * ("176" and "0176" are the same account). Feed rows on or before that day are
+ * skipped, so history and the feed never count the same purchase twice.
+ */
+export function importCutoff(feedType: string, feedLastFour: string | null, imported: ImportedAccount[]): string | null {
+  const mine = four(feedLastFour);
+  if (!mine) return null;
+  let cutoff: string | null = null;
+  for (const a of imported) {
+    if (a.type !== feedType || four(a.last_four) !== mine || !a.newest_on) continue;
+    if (!cutoff || a.newest_on > cutoff) cutoff = a.newest_on;
+  }
+  return cutoff;
 }
 
 /**
@@ -101,25 +118,13 @@ export async function syncEnrollment(admin: Db, enrollment: EnrollmentRef, now: 
     accessUrl = data;
 
     const today = localDate(now);
-    let lastImportedOn: string | null = null;
-    if (!enrollment.last_synced_at) {
-      const { data: imp, error: impError } = await admin
-        .from("fin_transactions")
-        .select("posted_on")
-        .eq("family_id", enrollment.family_id)
-        .eq("source", "import")
-        .order("posted_on", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (impError) dbFail("could not read the import history", impError);
-      lastImportedOn = imp?.posted_on ?? null;
-    }
-    const startDate = syncStartDate(today, enrollment.last_synced_at, lastImportedOn);
+    const startDate = syncStartDate(today);
+    const imported = await importedAccounts(admin, enrollment.family_id);
 
     const set = await fetchAccounts(accessUrl, startDate);
     result.messages = set.messages;
     for (const account of set.accounts) {
-      const r = await syncAccount(admin, enrollment, account, startDate, today, now);
+      const r = await syncAccount(admin, enrollment, account, startDate, today, now, imported);
       result.accounts++;
       result.transactions += r.upserted;
       result.pendingRemoved += r.pendingRemoved;
@@ -156,13 +161,38 @@ export async function syncEnrollment(admin: Db, enrollment: EnrollmentRef, now: 
   }
 }
 
+/** Every CSV-imported account in the family, with the newest day it covers. */
+async function importedAccounts(admin: Db, familyId: string): Promise<ImportedAccount[]> {
+  const { data: accts, error } = await admin
+    .from("fin_accounts")
+    .select("id, type, last_four")
+    .eq("family_id", familyId)
+    .like("provider_account_id", "import:%");
+  if (error) dbFail("could not read imported accounts", error);
+  const out: ImportedAccount[] = [];
+  for (const a of accts ?? []) {
+    const { data: newest, error: nError } = await admin
+      .from("fin_transactions")
+      .select("posted_on")
+      .eq("account_id", a.id)
+      .eq("source", "import")
+      .order("posted_on", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (nError) dbFail("could not read the import history", nError);
+    out.push({ type: a.type, last_four: a.last_four, newest_on: newest?.posted_on ?? null });
+  }
+  return out;
+}
+
 async function syncAccount(
   admin: Db,
   enrollment: EnrollmentRef,
   account: SfAccount,
   startDate: string,
   today: string,
-  now: Date
+  now: Date,
+  imported: ImportedAccount[]
 ): Promise<{ upserted: number; pendingRemoved: number; invalid: number }> {
   const type = inferAccountType(account);
   const balanceCents = balanceToCents(account, type);
@@ -216,11 +246,14 @@ async function syncAccount(
     }
   }
 
+  // Days the CSV history already covers for this account are left to it.
+  const cutoff = importCutoff(type, lastFour, imported);
   const rows: NormalizedTxn[] = [];
   let invalid = 0;
   for (const t of account.transactions ?? []) {
     try {
-      rows.push(normalizeSimpleFinTransaction(t));
+      const r = normalizeSimpleFinTransaction(t);
+      if (!cutoff || r.posted_on > cutoff) rows.push(r);
     } catch {
       invalid++;
     }
