@@ -1,8 +1,7 @@
 import { requireFamily } from "@/lib/auth/current-family";
 import { financeClient, readAll } from "@/lib/finance/ui-server";
 import { buildCallPrompt, daysSinceCall, sortAgentPages, type WikiPage } from "@/lib/finance/call";
-import { MoneyQuestions } from "@/components/finance/MoneyQuestions";
-import { WeeklyMoneyCall } from "@/components/finance/WeeklyMoneyCall";
+import { MoneyCoach } from "@/components/finance/MoneyCoach";
 import { cashFlow, spendSeries, checkingCash, isMissingRelation, localDate, monthFromParam, monthStart, nestGroups, shiftMonth, splitGroups, type FlowRow, type GroupLine } from "@/lib/finance/ui";
 import { DebtSection } from "@/components/finance/DebtSection";
 import { BillsSection } from "@/components/finance/BillsSection";
@@ -452,15 +451,12 @@ export default async function FinancePage({
       {wikiRes.error ? (
         <p className="px-1 text-sm text-stone-500">{readError("the money agent's questions", wikiRes.error)}</p>
       ) : (
-        <>
-          <MoneyQuestions questions={agent.open.map((q) => ({ slug: q.slug, title: q.title, body: q.body }))} />
-          <WeeklyMoneyCall
-            prompt={callPrompt}
-            calls={agent.calls.slice(0, 8).map((c) => ({ slug: c.slug, title: c.title, body: c.body }))}
-            daysSince={daysSinceCall(agent.calls, today)}
-            openQuestions={agent.open.length}
-          />
-        </>
+        <MoneyCoach
+          questions={agent.open.map((q) => ({ slug: q.slug, title: q.title, body: q.body }))}
+          prompt={callPrompt}
+          calls={agent.calls.slice(0, 8).map((c) => ({ slug: c.slug, title: c.title, body: c.body }))}
+          daysSince={daysSinceCall(agent.calls, today)}
+        />
       )}
 
       {historyRes.error ? (

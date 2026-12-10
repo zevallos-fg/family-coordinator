@@ -4,7 +4,7 @@ import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { saveMoneyCallNotes } from "@/app/(app)/finance/actions";
-import { Card, inputClass, primaryButton, secondaryButton } from "./parts";
+import { inputClass, primaryButton, secondaryButton } from "./parts";
 
 export type PastCall = { slug: string; title: string; body: string };
 
@@ -17,13 +17,9 @@ export type PastCall = { slug: string; title: string; body: string };
 export function WeeklyMoneyCall({
   prompt,
   calls,
-  daysSince,
-  openQuestions,
 }: {
   prompt: string;
   calls: PastCall[];
-  daysSince: number | null;
-  openQuestions: number;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
@@ -31,7 +27,6 @@ export function WeeklyMoneyCall({
   const [showSave, setShowSave] = useState(false);
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
-  const due = daysSince === null || daysSince >= 7;
 
   async function start() {
     try {
@@ -59,16 +54,10 @@ export function WeeklyMoneyCall({
   }
 
   return (
-    <Card className="p-4">
-      <div className="flex items-baseline justify-between gap-2" data-testid="weekly-money-call">
-        <h2 className="text-sm font-medium text-stone-800">Weekly money call</h2>
-        <span className={`text-xs ${due ? "text-amber-700" : "text-stone-500"}`}>
-          {daysSince === null ? "No call saved yet" : daysSince === 0 ? "Last call today" : `Last call ${daysSince} day${daysSince === 1 ? "" : "s"} ago`}
-        </span>
-      </div>
-      <p className="mt-0.5 text-xs text-stone-500">
-        You and Yenny, about 20 minutes, by voice with Claude. It brings this week&apos;s numbers, your goals, last call&apos;s
-        commitments{openQuestions > 0 ? ` and the ${openQuestions} waiting question${openQuestions === 1 ? "" : "s"}` : ""}.
+    <div data-testid="weekly-money-call">
+      <p className="text-xs font-medium uppercase tracking-wide text-stone-500">Weekly money call</p>
+      <p className="mt-1 text-xs text-stone-500">
+        You and Yenny, about 20 minutes, by voice with Claude. Copy the prompt, paste it into Claude, tap the voice button.
       </p>
 
       <div className="mt-3 flex flex-wrap gap-2">
@@ -124,6 +113,6 @@ export function WeeklyMoneyCall({
           </ul>
         </div>
       )}
-    </Card>
+    </div>
   );
 }
