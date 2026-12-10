@@ -48,8 +48,10 @@ export function sortRules<R extends Rule>(rules: readonly R[]): R[] {
 }
 
 export function ruleMatches(rule: Rule, txn: MatchInput): boolean {
-  const needle = rule.match_text.toUpperCase();
-  if (!needle.trim() || !txn.description.toUpperCase().includes(needle)) return false;
+  // Runs of spaces count as one: banks pad descriptions ("ZELLE TO  RENATO").
+  const squash = (x: string) => x.toUpperCase().replace(/\s+/g, " ");
+  const needle = squash(rule.match_text);
+  if (!needle.trim() || !squash(txn.description).includes(needle)) return false;
   if (rule.owner_label != null && rule.owner_label !== txn.owner_label) return false;
   if (rule.account_type != null && rule.account_type !== txn.account_type) return false;
   if (rule.amount_cents != null && Math.abs(rule.amount_cents) !== Math.abs(txn.amount_cents)) {
