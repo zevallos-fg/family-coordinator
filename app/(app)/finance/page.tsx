@@ -414,9 +414,6 @@ export default async function FinancePage({
   );
 
   const series = spendSeries((historyRes.data ?? []) as Array<FlowRow & { posted_on: string }>, currentMonth, today, counted);
-  const nextPay = recurring.find((r) => r.kind === "income" && r.next_on >= today) ?? null;
-  const payDays = nextPay ? Math.round((Date.parse(nextPay.next_on) - Date.parse(today)) / 86_400_000) : null;
-  const paydayLabel = nextPay ? (payDays === 0 ? "Payday today" : `Payday in ${payDays} day${payDays === 1 ? "" : "s"}`) : null;
 
   return (
     <div className="mx-auto max-w-md space-y-6 pb-4">
@@ -433,7 +430,7 @@ export default async function FinancePage({
       {month === currentMonth && !historyRes.error && !flowRes.error ? (
         <SpendHeader
           {...series}
-          paydayLabel={paydayLabel}
+          paydayLabel={null}
           inCents={flow.inCents}
           outCents={flow.outCents}
           budgetCents={splitGroups(lines).householdLimitCents}
