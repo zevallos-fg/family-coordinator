@@ -56,6 +56,13 @@ node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
 
 ## Tools
 
+### Purchases and wiki tools (Dec 2026)
+
+- `save_purchases` (insert, or PATCH the same order+item), `returns_due` (reads only),
+  `update_purchase` (PATCH status, filtered by id and family) on `fin_purchases`.
+- `wiki_index`, `wiki_read` (reads only) and `wiki_write` on `memory_pages`, which is
+  append-only: a write inserts the next version; there is no update or delete grant.
+
 ### Money and baby-log tools (Dec 2026)
 
 - `budget_categories`, `find_transactions` (search by text, dates, category, unfiled, amount; reads only).

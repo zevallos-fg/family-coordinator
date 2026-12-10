@@ -11,6 +11,7 @@ import { CashFlowCard } from "@/components/finance/CashFlowCard";
 import { UpcomingCard } from "@/components/finance/UpcomingCard";
 import { SpendingBreakdown, type BreakdownTxn } from "@/components/finance/SpendingBreakdown";
 import { CashVsDemands, type Demand } from "@/components/finance/CashVsDemands";
+import { ReturnWindows, type OpenPurchase } from "@/components/finance/ReturnWindows";
 import { CardUtilization } from "@/components/finance/CardUtilization";
 import { SpendHeader } from "@/components/finance/SpendHeader";
 import { detectRecurring, type HistoryRow } from "@/lib/finance/recurring";
@@ -86,6 +87,7 @@ export default async function FinancePage({
     flowRes,
     recentRes,
     historyRes,
+    purchasesRes,
   ] = await Promise.all([
     supabase
       .from("v_fin_debt_summary")
@@ -179,6 +181,14 @@ export default async function FinancePage({
         .order("id", { ascending: true })
         .range(from, to)
     ),
+    supabase
+      .from("fin_purchases")
+      .select("id, merchant, item, amount_cents, return_by, return_by_estimated, status")
+      .eq("family_id", familyId)
+      .in("status", ["open", "returning"])
+      .gte("return_by", addDays(today, -1))
+      .order("return_by", { ascending: true })
+      .limit(100),
   ]);
 
   // The migration ships unapplied. When the core tables are missing every read
@@ -392,6 +402,12 @@ export default async function FinancePage({
         cardBalanceCents={cardsLive}
         liveAccounts={live.length}
       />
+
+      {purchasesRes.error && !isMissingRelation(purchasesRes.error) ? (
+        <p className="px-1 text-sm text-stone-500">{readError("return windows", purchasesRes.error)}</p>
+      ) : (
+        <ReturnWindows items={(purchasesRes.data ?? []) as OpenPurchase[]} today={today} />
+      )}
 
       {historyRes.error ? (
         <p className="px-1 text-sm text-stone-500">{readError("history for upcoming bills", historyRes.error)}</p>

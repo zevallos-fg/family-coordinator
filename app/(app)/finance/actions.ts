@@ -356,6 +356,33 @@ export async function setTransactionsGroup(
   }
 }
 
+const PURCHASE_STATUSES = ["open", "returning", "returned", "refunded", "kept"] as const;
+
+/** Mark a bought item kept, sent back, returned or refunded (from the Return windows card). */
+export async function setPurchaseStatus(
+  id: string,
+  status: (typeof PURCHASE_STATUSES)[number]
+): Promise<ActionResult<void>> {
+  try {
+    if (!UUID.test(id)) return err("invalid_input", "That item couldn't be found.", "bad id");
+    if (!PURCHASE_STATUSES.includes(status)) return err("invalid_input", "Pick a status from the list.", `status=${status}`);
+    const ctx = await context();
+    if (!ctx.ok) return ctx.result;
+    const { data, error } = await ctx.supabase
+      .from("fin_purchases")
+      .update({ status, updated_at: new Date().toISOString() })
+      .eq("id", id)
+      .eq("family_id", ctx.familyId)
+      .select("id");
+    if (error) return dbFailure("setPurchaseStatus", "update that item", error);
+    if (!data || data.length === 0) return err("not_found", "That item isn't in this household.", "0 rows");
+    revalidatePath(PATH);
+    return ok(undefined as void);
+  } catch (e) {
+    return unexpected("setPurchaseStatus", e);
+  }
+}
+
 /** Set a group's monthly limit in dollars; blank clears it ("no limit set"). */
 export async function setGroupLimit(
   groupKey: string,

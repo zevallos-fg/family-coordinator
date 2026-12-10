@@ -4965,6 +4965,26 @@ type FinAccountRow = {
   balance_as_of: string | null
   created_at: string
 }
+type FinPurchaseRow = {
+  id: string
+  family_id: string
+  merchant: string
+  order_number: string | null
+  item: string
+  amount_cents: number | null
+  ordered_on: string | null
+  delivered_on: string | null
+  return_by: string | null
+  return_by_estimated: boolean
+  status: "open" | "returning" | "returned" | "refunded" | "kept"
+  group_key: string | null
+  transaction_id: string | null
+  note: string | null
+  created_by: string | null
+  created_at: string
+  updated_at: string
+}
+
 type FinGroupRow = {
   family_id: string
   key: string
@@ -5055,6 +5075,7 @@ export type FinanceTables = {
   fin_enrollments: FinTable<FinEnrollmentRow, "family_id" | "owner_label" | "provider_enrollment_id" | "vault_secret_id">
   fin_accounts: FinTable<FinAccountRow, "family_id" | "provider_account_id" | "name" | "type" | "owner_label">
   fin_groups: FinTable<FinGroupRow, "family_id" | "key" | "label">
+  fin_purchases: FinTable<FinPurchaseRow, "family_id" | "item">
   fin_rules: FinTable<FinRuleRow, "family_id" | "match_text" | "group_key">
   fin_transactions: FinTable<FinTransactionRow, "family_id" | "account_id" | "provider_txn_id" | "posted_on" | "amount_cents" | "description" | "status">
   fin_debts: FinTable<FinDebtRow, "family_id" | "name" | "kind" | "owner_label">
