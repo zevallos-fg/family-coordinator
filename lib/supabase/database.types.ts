@@ -5103,6 +5103,7 @@ export type FinanceFunctions = {
     Returns: string
   }
   fn_fin_enrollment_token: { Args: { p_enrollment_id: string }; Returns: string }
+  fn_fin_store_simplefin: { Args: { p_family_id: string; p_access_url: string }; Returns: string }
   fn_fin_apply_rules: { Args: { p_family_id: string }; Returns: number }
   fn_fin_set_group: { Args: { p_txn_id: string; p_group_key: string | null }; Returns: undefined }
   fn_fin_seed_groups: { Args: { p_family_id: string }; Returns: number }

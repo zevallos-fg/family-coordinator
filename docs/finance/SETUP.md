@@ -2,35 +2,22 @@
 
 Nothing in this branch touches production until these steps are done, in order.
 
-## 1. Teller account (sandbox first)
+## 1. SimpleFIN Bridge (the bank feed)
 
-1. Sign up at teller.io and create an application. Note the Application ID.
-2. Download the client certificate and private key from the Teller dashboard.
-   Sandbox does not need them; development and production do.
-3. In the application settings, confirm the Payments product is **not** enabled.
+Teller withdrew its API in 2026; the feed is SimpleFIN Bridge, read-only by protocol.
+
+1. At beta-bridge.simplefin.org, check **Supported institutions** for every bank and card, then subscribe
+   ($15/year covers up to 25 institutions).
+2. Link the banks. Each person types their own bank login into SimpleFIN; this app never sees it.
+3. Create a **Setup Token** for an app named "Family Co AI". It works once.
+4. In the app: Money → Accounts → **Connect bank feed**, paste the token, Connect. The server claims it,
+   stores the access URL in Vault (`fn_fin_store_simplefin`) and runs the first sync. Connecting again with a
+   new token replaces the stored access.
 
 ## 2. Vercel environment variables
 
-| Variable | Value |
-| --- | --- |
-| `NEXT_PUBLIC_TELLER_APP_ID` | the Application ID |
-| `NEXT_PUBLIC_TELLER_ENV` | `sandbox`, later `development` |
-| `TELLER_ENV` | same as above |
-| `TELLER_CERT_B64` | base64 of certificate.pem, kept in 1Password (development and production only) |
-| `TELLER_KEY_B64` | base64 of private_key.pem, kept in 1Password (development and production only) |
-
-`SUPABASE_SERVICE_ROLE_KEY` must already be set: the sync needs it to read tokens from Vault.
-
-Store the three secrets in 1Password, never on disk. In PowerShell, base64 each PEM straight into the
-clipboard, paste it into the 1Password item, then delete the downloaded PEM files:
-
-```powershell
-[Convert]::ToBase64String([IO.File]::ReadAllBytes("certificate.pem")) | Set-Clipboard
-```
-
-Then push them to Vercel as Sensitive variables with
-`.\scripts\finance\push-vercel-secrets.ps1 -Environment preview` (and `production`). Set the two
-`NEXT_PUBLIC_*` values and `TELLER_ENV` in the dashboard; they are not secrets. See `SECURITY.md`.
+No feed-specific variables. `SUPABASE_SERVICE_ROLE_KEY` must already be set: the sync needs it to read the
+access URL from Vault. The old `TELLER_*` variables can be deleted.
 
 ## 3. Database
 
@@ -59,20 +46,20 @@ select cron.schedule('finance-sync-daily', '17 9 * * *', $$
 $$);
 ```
 
-Without this, Teller accounts only refresh when someone taps "Sync now", and show as stale after 10 days.
+Without this, feed accounts only refresh when someone taps "Sync now", and show as stale after 10 days. SimpleFIN asks for 24 or fewer requests a day; one sync is one request.
 
-## 5. Before linking a real bank
+## 5. After the first sync
 
-- Link one sandbox account (Teller's sandbox login is `username` / `password`) and check the sign of a
-  checking withdrawal and a card purchase in Money. Both must show as money out. Teller's docs do not state
-  the sign convention; the code follows a production Teller integration.
-- Open the enroll request's transaction in Sentry and confirm it carries no request body.
+- Check one checking withdrawal and one card purchase in Money. Both must show as money out. The protocol says
+  positive amounts are deposits; the code flips the sign so spending is positive.
+- SimpleFIN has no account type. Cards are recognised by name (Visa, Mastercard, Platinum, Rewards...) or a
+  negative balance; check each account's type in the Accounts list.
 
 ## Known gaps
 
-- Imports are not deduplicated against Teller rows. Importing a statement for an account Teller already
-  syncs counts those transactions twice. Import history for accounts Teller does not cover, or for months
-  before the Teller link.
+- Imports are not deduplicated against feed rows. The first sync starts the day after the newest imported
+  transaction to avoid overlap; importing a statement later for a month the feed already covers counts those
+  transactions twice. The bridge only serves 90 days per request, so older history comes from CSV imports.
 - `fn_fin_seed_rules` runs on every import, enroll and first page load. A seed rule someone deletes comes
   back. There is no rules screen yet, so this is latent.
 - The app's pass-through check (`v_fin_pass_through_unmatched`) accepts any outgoing transfer of the same

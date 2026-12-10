@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { formatCents, readRouteError, syncedAgo } from "@/lib/finance/ui";
 import { Badge, Card, Empty, FormError, LoadError, Section, secondaryButton } from "./parts";
-import { TellerConnectButton } from "./TellerConnectButton";
+import { SimpleFinConnect } from "./SimpleFinConnect";
 import type { AccountView, EnrollmentView } from "./types";
 
 type Props = {
@@ -13,8 +13,6 @@ type Props = {
   accountsError: string | null;
   enrollments: EnrollmentView[];
   enrollmentsError: string | null;
-  tellerAppId: string | null;
-  tellerEnv: string;
   /** ISO timestamp of the render, so "synced 3 hours ago" is stable through hydration. */
   nowIso: string;
 };
@@ -23,14 +21,14 @@ type Props = {
  * Accounts: who owns each one, where it is, when it last synced, and a red
  * flag when it has gone quiet. Connect and Sync live here.
  */
-export function AccountsSection({ accounts, accountsError, enrollments, enrollmentsError, tellerAppId, tellerEnv, nowIso }: Props) {
+export function AccountsSection({ accounts, accountsError, enrollments, enrollmentsError, nowIso }: Props) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [syncing, setSyncing] = useState(false);
   const [syncError, setSyncError] = useState<string | null>(null);
   const now = new Date(nowIso);
   const failing = enrollments.filter((e) => e.status !== "active" || e.last_error);
-  const hasTeller = enrollments.length > 0;
+  const connected = enrollments.length > 0;
 
   async function syncNow() {
     setSyncing(true);
@@ -56,7 +54,7 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
       title="Accounts"
       testId="finance-accounts"
       aside={
-        hasTeller && tellerAppId ? (
+        connected ? (
           <button type="button" onClick={syncNow} disabled={syncing} className={secondaryButton} data-testid="finance-sync">
             {syncing ? "Syncing…" : "Sync now"}
           </button>
@@ -69,8 +67,8 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
 
       {failing.map((e) => (
         <p key={e.id} role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs text-red-700 ring-1 ring-red-200">
-          {e.institution_name ?? "A bank connection"} ({e.owner_label}){" "}
-          {e.status === "disconnected" ? "is disconnected; connect it again." : "didn't sync"}
+          {e.institution_name ?? "The bank feed"}{" "}
+          {e.status === "disconnected" ? "is disconnected; reconnect it with a new setup token." : e.status === "active" ? "says" : "didn't sync"}
           {e.last_error ? `: ${e.last_error}` : "."}
         </p>
       ))}
@@ -110,13 +108,7 @@ export function AccountsSection({ accounts, accountsError, enrollments, enrollme
         </Card>
       )}
 
-      {tellerAppId ? (
-        <TellerConnectButton appId={tellerAppId} environment={tellerEnv} />
-      ) : (
-        <p className="px-1 text-xs text-stone-500" data-testid="teller-not-configured">
-          Bank connection isn&apos;t set up yet. Imports below still work.
-        </p>
-      )}
+      <SimpleFinConnect connected={connected} />
     </Section>
   );
 }

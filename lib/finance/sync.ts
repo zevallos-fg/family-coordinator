@@ -2,17 +2,18 @@ import "server-only";
 
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/lib/supabase/database.types";
-import { addDays, localDate, normalizeTellerTransaction, tellerBalanceToCents } from "./normalize";
+import { addDays, localDate } from "./normalize";
 import type { NormalizedTxn } from "./normalize";
 import {
-  getBalances,
-  listAccounts,
-  listTransactions,
+  balanceToCents,
+  fetchAccounts,
+  inferAccountType,
+  MAX_WINDOW_DAYS,
+  normalizeSimpleFinTransaction,
   sanitize,
-  TellerError,
-  type TellerAccount,
-  type TellerConfig,
-} from "./teller";
+  SimpleFinError,
+  type SfAccount,
+} from "./simplefin";
 
 type Db = SupabaseClient<Database>;
 
@@ -32,6 +33,8 @@ export interface EnrollmentResult {
   transactions: number;
   pendingRemoved: number;
   skippedInvalid: number;
+  /** Notices from the bridge, e.g. a bank that needs its login refreshed. */
+  messages: string[];
   error?: string;
 }
 
@@ -42,33 +45,41 @@ export interface FamilyResult {
   rulesError?: string;
 }
 
-/**
- * Teller: "Expand the window 7-10 days beyond your last sync to capture
- * transactions that shift dates when moving from pending to posted."
- * https://teller.io/docs/api/account/transactions/#syncing-transactions
- */
+/** Re-read this many days before the last sync, so pending rows that post late are caught. */
 const RESYNC_OVERLAP_DAYS = 10;
 const CHUNK = 500;
+export const SIMPLEFIN_ACCOUNT_PREFIX = "sf:";
 
 /** A Supabase/PostgREST failure, made safe to store or show. */
 class DbError extends Error {}
-/** fn_fin_enrollment_token raised P0002: no token in Vault, so only a reconnect fixes it. */
+/** fn_fin_enrollment_token raised P0002: nothing in Vault, so only a reconnect fixes it. */
 class MissingTokenError extends Error {}
 function dbFail(step: string, error: { message?: string } | null): never {
   throw new DbError(`${step}: ${sanitize(error?.message ?? "unknown database error")}`);
 }
 
 /**
- * Sync one enrollment. `admin` is the service-role client and must only be
- * passed in after the caller has been verified (member of this family, or the
- * cron secret). It is used for fn_fin_enrollment_token and the writes.
+ * The first day to ask the bridge for. After a sync: the last sync minus the
+ * overlap. First sync: the day after the newest imported transaction, so CSV
+ * history and the feed don't double count; never more than the bridge's
+ * 90-day window.
  */
-export async function syncEnrollment(
-  admin: Db,
-  config: TellerConfig,
-  enrollment: EnrollmentRef,
-  now: Date = new Date()
-): Promise<EnrollmentResult> {
+export function syncStartDate(today: string, lastSyncedAt: string | null, lastImportedOn: string | null): string {
+  const floor = addDays(today, -MAX_WINDOW_DAYS);
+  const wanted = lastSyncedAt
+    ? addDays(lastSyncedAt.slice(0, 10), -RESYNC_OVERLAP_DAYS)
+    : lastImportedOn
+      ? addDays(lastImportedOn, 1)
+      : floor;
+  return wanted < floor ? floor : wanted > today ? today : wanted;
+}
+
+/**
+ * Sync one SimpleFIN connection. `admin` is the service-role client and must
+ * only be passed in after the caller has been verified (member of this family,
+ * or the cron secret). It reads the access URL from Vault and writes rows.
+ */
+export async function syncEnrollment(admin: Db, enrollment: EnrollmentRef, now: Date = new Date()): Promise<EnrollmentResult> {
   const result: EnrollmentResult = {
     enrollmentId: enrollment.id,
     ok: false,
@@ -77,40 +88,58 @@ export async function syncEnrollment(
     transactions: 0,
     pendingRemoved: 0,
     skippedInvalid: 0,
+    messages: [],
   };
-  let token: string | null = null;
+  let accessUrl: string | null = null;
 
   try {
     const { data, error } = await admin.rpc("fn_fin_enrollment_token", { p_enrollment_id: enrollment.id });
     if (error?.code === "P0002") {
-      throw new MissingTokenError("No stored access token for this connection. Reconnect the bank.");
+      throw new MissingTokenError("No stored access for this connection. Connect the bank feed again.");
     }
-    if (error || typeof data !== "string" || !data) dbFail("could not read the access token", error);
-    token = data;
+    if (error || typeof data !== "string" || !data) dbFail("could not read the stored access", error);
+    accessUrl = data;
 
-    const accounts = await listAccounts(config, token);
     const today = localDate(now);
-    for (const account of accounts) {
-      const r = await syncAccount(admin, config, token, enrollment, account, today, now);
+    let lastImportedOn: string | null = null;
+    if (!enrollment.last_synced_at) {
+      const { data: imp, error: impError } = await admin
+        .from("fin_transactions")
+        .select("posted_on")
+        .eq("family_id", enrollment.family_id)
+        .eq("source", "import")
+        .order("posted_on", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (impError) dbFail("could not read the import history", impError);
+      lastImportedOn = imp?.posted_on ?? null;
+    }
+    const startDate = syncStartDate(today, enrollment.last_synced_at, lastImportedOn);
+
+    const set = await fetchAccounts(accessUrl, startDate);
+    result.messages = set.messages;
+    for (const account of set.accounts) {
+      const r = await syncAccount(admin, enrollment, account, startDate, today, now);
       result.accounts++;
       result.transactions += r.upserted;
       result.pendingRemoved += r.pendingRemoved;
       result.skippedInvalid += r.invalid;
     }
 
+    const note = set.messages.length ? set.messages.join(" · ").slice(0, 300) : null;
     const { error: updError } = await admin
       .from("fin_enrollments")
-      .update({ status: "active", last_synced_at: now.toISOString(), last_error: null })
+      .update({ status: "active", last_synced_at: now.toISOString(), last_error: note })
       .eq("id", enrollment.id);
     if (updError) dbFail("synced, but could not record the sync time", updError);
 
     result.ok = true;
     return result;
   } catch (e) {
-    const message = sanitize(e, [token]);
+    const message = sanitize(e, [accessUrl]);
     result.error = message;
     result.status =
-      (e instanceof TellerError && e.disconnected) || e instanceof MissingTokenError ? "disconnected" : "error";
+      (e instanceof SimpleFinError && e.disconnected) || e instanceof MissingTokenError ? "disconnected" : "error";
     const { error: updError } = await admin
       .from("fin_enrollments")
       .update({ status: result.status, last_error: message })
@@ -118,46 +147,27 @@ export async function syncEnrollment(
     if (updError) {
       console.error("[finance/sync] could not record enrollment error", {
         enrollmentId: enrollment.id,
-        error: sanitize(updError.message, [token]),
+        error: sanitize(updError.message, [accessUrl]),
       });
     }
     return result;
   } finally {
-    token = null;
+    accessUrl = null;
   }
 }
 
 async function syncAccount(
   admin: Db,
-  config: TellerConfig,
-  token: string,
   enrollment: EnrollmentRef,
-  account: TellerAccount,
+  account: SfAccount,
+  startDate: string,
   today: string,
   now: Date
 ): Promise<{ upserted: number; pendingRemoved: number; invalid: number }> {
-  const type = account.type === "credit" ? "credit" : "depository";
-  const open = account.status === "open";
-
-  // Was this account already known? A new account gets full history even when
-  // the enrollment has synced before.
-  const { data: existing, error: existingError } = await admin
-    .from("fin_accounts")
-    .select("id")
-    .eq("family_id", enrollment.family_id)
-    .eq("provider_account_id", account.id)
-    .maybeSingle();
-  if (existingError) dbFail("could not read accounts", existingError);
-
-  let balanceCents: number | null = null;
-  if (open && account.links?.balances) {
-    try {
-      balanceCents = tellerBalanceToCents(await getBalances(config, token, account.id));
-    } catch (e) {
-      // A closed or vanished account (410/404) has no balance; anything else is a real failure.
-      if (!(e instanceof TellerError && (e.status === 410 || (e.status === 404 && !e.disconnected)))) throw e;
-    }
-  }
+  const type = inferAccountType(account);
+  const balanceCents = balanceToCents(account, type);
+  const providerAccountId = `${SIMPLEFIN_ACCOUNT_PREFIX}${account.id}`;
+  const lastFour = /(\d{4})\D*$/.exec(account.name)?.[1] ?? null;
 
   const { data: row, error: upsertError } = await admin
     .from("fin_accounts")
@@ -165,14 +175,14 @@ async function syncAccount(
       {
         family_id: enrollment.family_id,
         enrollment_id: enrollment.id,
-        provider_account_id: account.id,
+        provider_account_id: providerAccountId,
         name: account.name,
-        institution_name: account.institution?.name ?? enrollment.institution_name,
+        institution_name: account.org?.name ?? account.org?.domain ?? enrollment.institution_name,
         type,
-        subtype: account.subtype ?? null,
-        last_four: account.last_four ?? null,
+        subtype: null,
+        last_four: lastFour,
         owner_label: enrollment.owner_label,
-        status: open ? "open" : "closed",
+        status: "open",
         ...(balanceCents !== null ? { balance_cents: balanceCents, balance_as_of: now.toISOString() } : {}),
       },
       { onConflict: "family_id,provider_account_id" }
@@ -197,8 +207,8 @@ async function syncAccount(
           family_id: enrollment.family_id,
           debt_id: d.id,
           as_of: today,
-          balance_cents: balanceCents as number,
-          source: "teller",
+          balance_cents: balanceCents,
+          source: "simplefin",
         })),
         { onConflict: "debt_id,as_of,source" }
       );
@@ -206,19 +216,11 @@ async function syncAccount(
     }
   }
 
-  if (!open || !account.links?.transactions) return { upserted: 0, pendingRemoved: 0, invalid: 0 };
-
-  const startDate =
-    existing && enrollment.last_synced_at
-      ? addDays(enrollment.last_synced_at.slice(0, 10), -RESYNC_OVERLAP_DAYS)
-      : undefined;
-  const raw = await listTransactions(config, token, account.id, { startDate });
-
   const rows: NormalizedTxn[] = [];
   let invalid = 0;
-  for (const t of raw) {
+  for (const t of account.transactions ?? []) {
     try {
-      rows.push(normalizeTellerTransaction(t, type));
+      rows.push(normalizeSimpleFinTransaction(t));
     } catch {
       invalid++;
     }
@@ -233,7 +235,7 @@ async function syncAccount(
         ...r,
         family_id: enrollment.family_id,
         account_id: accountRowId,
-        source: "teller",
+        source: "simplefin",
         updated_at: stamp,
       })),
       { onConflict: "account_id,provider_txn_id" }
@@ -241,19 +243,16 @@ async function syncAccount(
     if (error) dbFail("could not save transactions", error);
   }
 
-  // Teller: a pending transaction that "changes significantly upon posting ...
-  // is created as a new record with a new ID" (same doc section as above). A
-  // pending row inside the fetched window that Teller no longer returns is that
-  // ghost; left alone it double-counts. Only Teller pending rows are touched.
+  // A pending row in the fetched window that the bridge no longer returns was
+  // replaced when it posted; left alone it double-counts.
   const fetched = new Set(rows.map((r) => r.provider_txn_id));
-  let pendingQuery = admin
+  const { data: pending, error: pendingError } = await admin
     .from("fin_transactions")
     .select("id, provider_txn_id")
     .eq("account_id", accountRowId)
     .eq("status", "pending")
-    .eq("source", "teller");
-  if (startDate) pendingQuery = pendingQuery.gte("posted_on", startDate);
-  const { data: pending, error: pendingError } = await pendingQuery;
+    .eq("source", "simplefin")
+    .gte("posted_on", startDate);
   if (pendingError) dbFail("could not read pending transactions", pendingError);
   const ghosts = (pending ?? []).filter((p) => !fetched.has(p.provider_txn_id)).map((p) => p.id);
   if (ghosts.length) {
@@ -271,7 +270,6 @@ async function syncAccount(
  */
 export async function syncEnrollments(
   admin: Db,
-  config: TellerConfig,
   enrollments: readonly EnrollmentRef[],
   rulesClient: Db = admin,
   now: Date = new Date()
@@ -282,7 +280,7 @@ export async function syncEnrollments(
   const out: FamilyResult[] = [];
   for (const [familyId, list] of byFamily) {
     const results: EnrollmentResult[] = [];
-    for (const e of list) results.push(await syncEnrollment(admin, config, e, now));
+    for (const e of list) results.push(await syncEnrollment(admin, e, now));
 
     const fam: FamilyResult = { familyId, enrollments: results, rulesApplied: null };
     const { data, error } = await rulesClient.rpc("fn_fin_apply_rules", { p_family_id: familyId });
