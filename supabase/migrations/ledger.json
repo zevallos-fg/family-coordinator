@@ -64,6 +64,10 @@
     {
       "version": "20261210020000",
       "name": "finance_simplefin"
+    },
+    {
+      "version": "20261210030000",
+      "name": "finance_apply_rules_definer"
     }
   ]
 }

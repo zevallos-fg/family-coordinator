@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { Brain, PiggyBank, UtensilsCrossed } from "lucide-react";
+import { Brain, UtensilsCrossed } from "lucide-react";
 import { createClient } from "@/lib/supabase/server";
 import { requireFamily } from "@/lib/auth/current-family";
 import { KidsCard } from "@/components/home/KidsCard";
 import { CareCard } from "@/components/home/CareCard";
+import { MoneyCard } from "@/components/home/MoneyCard";
 import { HomeHeader } from "@/components/home/HomeHeader";
 import { WhatsNew } from "@/components/home/WhatsNew";
 import { EmailApprovals, type EmailDraft } from "@/components/emails/EmailApprovals";
@@ -25,7 +26,7 @@ type DueRow = { source_id: string; source_table: string; item: string; due_on: s
  *   Schedule    — the family's calendars: booked events, synced Google events,
  *                 and family events that clash with or aren't on a work
  *                 calendar → /calendar
- *   Money       — the finance module (in review; says so until it lands)
+ *   Money       — this month's spending against the budget → /finance
  *   Brain dump  — what's due, open to-dos, unsorted notes, and the capture bar
  *
  * Care (when someone has a care profile) and Food sit below. Every card opens
@@ -154,13 +155,7 @@ export default async function HomePage() {
           nowMs={nowMs}
         />
 
-        <section className="rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-money">
-          <span className="mb-1 flex items-center gap-1.5 font-medium text-violet-600">
-            <PiggyBank className="h-4 w-4" aria-hidden /> Money
-          </span>
-          <span className="block text-xs text-stone-800">The finance module is built and waiting on one call: full, or slim.</span>
-          <span className="block text-[11px] text-stone-500">Debts, bills due, budget vs. actual and weekly checks land here once it&apos;s merged.</span>
-        </section>
+        <MoneyCard familyId={familyId} />
 
         <section className="space-y-2 rounded-2xl border border-stone-200 bg-white p-3" data-testid="home-brain">
           <Link href="/now" className="flex items-center justify-between">
