@@ -203,8 +203,8 @@ check("every view is security_invoker", views.every((v) => (v.reloptions || []).
 const fns = await q(`select proname, prosecdef, proconfig from pg_proc
                      where pronamespace = 'public'::regnamespace and proname like 'fn_fin_%' order by 1`);
 const definers = fns.filter((f) => f.prosecdef).map((f) => f.proname).sort();
-check("security definer only on store_enrollment, enrollment_token, check_sync_secret",
-  JSON.stringify(definers) === JSON.stringify(["fn_fin_check_sync_secret", "fn_fin_enrollment_token", "fn_fin_store_enrollment", "fn_fin_store_simplefin"]),
+check("security definer only on apply_rules, check_sync_secret, enrollment_token, store_enrollment, store_simplefin",
+  JSON.stringify(definers) === JSON.stringify(["fn_fin_apply_rules", "fn_fin_check_sync_secret", "fn_fin_enrollment_token", "fn_fin_store_enrollment", "fn_fin_store_simplefin"]),
   definers);
 check("every fn_fin_ function pins search_path = public, pg_temp",
   fns.every((f) => (f.proconfig || []).some((c) => c.replace(/\s/g, "") === "search_path=public,pg_temp")),
@@ -398,8 +398,10 @@ const outsiderSees = await as("authenticated", OUTSIDER, async () => one(`select
   (select count(*)::int from fin_enrollments) as e, (select count(*)::int from v_fin_monthly_by_group where family_id = '${FAM_A}') as v`));
 check("another family sees none of family A's rows or view rows",
   outsiderSees.t === 0 && outsiderSees.a === 0 && outsiderSees.e === 0 && outsiderSees.v === 0, outsiderSees);
-const outsiderApply = await as("authenticated", OUTSIDER, async () => (await one(`select fn_fin_apply_rules($1) as n`, [FAM_A])).n);
-check("apply_rules on another family changes nothing (RLS)", outsiderApply === 0, outsiderApply);
+const outsiderApply = await as("authenticated", OUTSIDER, () => rejects(() => q(`select fn_fin_apply_rules($1)`, [FAM_A])));
+check("apply_rules on another family is refused", /forbidden/.test(outsiderApply || ""), outsiderApply);
+const serviceApply = await as("service_role", null, async () => (await one(`select fn_fin_apply_rules($1) as n`, [FAM_A])).n);
+check("service_role (the cron sync) can apply rules", serviceApply === 0, serviceApply);
 const crossErr = await as("authenticated", OUTSIDER, () =>
   rejects(() => q(`insert into fin_transactions (family_id, account_id, provider_txn_id, posted_on, amount_cents, description, status)
                    values ($1, $2, 'evil', current_date, 1, 'x', 'posted')`, [FAM_B, acct.chk])));
