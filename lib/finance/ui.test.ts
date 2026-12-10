@@ -10,6 +10,9 @@ import {
   debtChangeSentence,
   cashCoversBills,
   checkingCash,
+  cleanDescription,
+  monthFromParam,
+  shiftMonth,
   splitGroups,
   limitStatus,
   localDate,
@@ -292,5 +295,33 @@ describe("isMissingRelation", () => {
   it("does not mistake other failures for it", () => {
     expect(isMissingRelation({ code: "42501", message: "permission denied" })).toBe(false);
     expect(isMissingRelation(null)).toBe(false);
+  });
+});
+
+describe("cleanDescription", () => {
+  it("prefers a clean Rocket Money name", () => {
+    expect(cleanDescription("PURCHASE AUTHORIZED ON 01/19 COSTCO WHSE #1332 NORTH MIAMI FL P346019650494064 CARD 0402", "Costco")).toBe("Costco");
+  });
+  it("strips card plumbing when there is no clean name", () => {
+    expect(cleanDescription("PURCHASE AUTHORIZED ON 02/27 OPEN LATTE CAFE MIAMI FL S466058579709183 CARD 0402", null)).toBe("OPEN LATTE CAFE MIAMI FL");
+    expect(cleanDescription("CHECKCARD 0101 SQ *STUBBEES St Augustine FL XXXXX1660XXXXXXXXXX8398", null)).toBe("STUBBEES St Augustine FL");
+    expect(cleanDescription("PURCHASE 0430 OPENAI OPENAI.COM CA XXXXX1661XXXXXXXXXX0672 RECURRING", null)).toBe("OPENAI OPENAI.COM CA");
+    expect(cleanDescription("FPL DIRECT DEBIT DES:ELEC PYMT ID:XXXXX27105", null)).toBe("FPL DIRECT DEBIT");
+  });
+  it("ignores a counterparty that is the raw text again", () => {
+    expect(cleanDescription("LATE FEE", "LATE FEE")).toBe("LATE FEE");
+  });
+});
+
+describe("month params", () => {
+  it("accepts YYYY-MM only", () => {
+    expect(monthFromParam("2026-11")).toBe("2026-11-01");
+    expect(monthFromParam("2026-13")).toBeNull();
+    expect(monthFromParam("nope")).toBeNull();
+    expect(monthFromParam(undefined)).toBeNull();
+  });
+  it("shifts across years", () => {
+    expect(shiftMonth("2026-01-01", -1)).toBe("2025-12-01");
+    expect(shiftMonth("2026-12-01", 1)).toBe("2027-01-01");
   });
 });

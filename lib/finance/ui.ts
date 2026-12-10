@@ -415,3 +415,44 @@ export function isMissingRelation(error: { code?: string; message?: string } | n
   }
   return /does not exist|could not find the (table|function)/i.test(error.message ?? "");
 }
+
+// ---------------------------------------------------------------------------
+// Reading transactions
+// ---------------------------------------------------------------------------
+
+/**
+ * A bank description made readable: the card plumbing (PURCHASE AUTHORIZED ON
+ * 01/19, CHECKCARD 0101, masked card numbers, terminal ids, CARD 0402,
+ * RECURRING) comes off, the merchant stays. Display only: rules still match
+ * the raw text.
+ */
+export function cleanDescription(description: string, counterparty?: string | null): string {
+  const cp = counterparty?.trim();
+  // Rocket Money's Name is already clean when it isn't just the raw text again.
+  if (cp && cp !== description.trim() && cp.length <= 40 && !/X{4,}|\d{6,}/.test(cp)) return cp;
+  let s = description;
+  s = s.replace(/^(RECURRING PAYMENT AUTHORIZED ON|PURCHASE AUTHORIZED ON|RETURN AUTHORIZED ON)\s+\d{2}\/\d{2}\s+/i, "");
+  s = s.replace(/^(CHECKCARD|PURCHASE)\s+\d{4}\s+/i, "");
+  s = s.replace(/^(SQ|TST|SP|DD|PAYPAL|EB)\s?\*\s?/i, "");
+  s = s.replace(/\s+[SP]\d{12,}\s+CARD\s+\d{4}$/i, "");
+  s = s.replace(/\s+CARD\s+\d{4}$/i, "");
+  s = s.replace(/\s+RECURRING$/i, "");
+  s = s.replace(/\s+X{3,}\d*X*\d*$/i, "");
+  s = s.replace(/\s+\d{3}-\d{3}-\d{4}\b/, "");
+  s = s.replace(/\s+DES:.*$/i, "");
+  s = s.replace(/\s{2,}/g, " ").trim();
+  return s || description.trim();
+}
+
+/** "2026-11-01" for a valid "2026-11" query param, else null. */
+export function monthFromParam(param: string | null | undefined): string | null {
+  if (!param || !/^\d{4}-(0[1-9]|1[0-2])$/.test(param)) return null;
+  return `${param}-01`;
+}
+
+/** First day of the month `delta` months from `month` (YYYY-MM-01). */
+export function shiftMonth(month: string, delta: number): string {
+  const [y, m] = month.split("-").map(Number);
+  const d = new Date(Date.UTC(y, m - 1 + delta, 1));
+  return d.toISOString().slice(0, 10);
+}
