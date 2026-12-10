@@ -195,10 +195,10 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
       .order("taken_at", { ascending: false })
       .limit(1),
     // Ten weeks of checking-account lines, to rebuild each Friday's balance for the sheet's tie-out.
-    readAll<{ posted_on: string; amount_cents: number; account_id: string }>((from, to) =>
+    readAll<{ posted_on: string; amount_cents: number; account_id: string; status: string }>((from, to) =>
       supabase
         .from("fin_transactions")
-        .select("posted_on, amount_cents, account_id")
+        .select("posted_on, amount_cents, account_id, status")
         .eq("family_id", familyId)
         .gte("posted_on", addDays(today, -70))
         .order("posted_on", { ascending: true })
@@ -379,7 +379,8 @@ export async function loadMoney(searchParams: Promise<{ month?: string | string[
     const live = matches.find((a) => a.balance_cents !== null && a.status === "open");
     if (!live) return null;
     const ids = new Set(matches.map((a) => a.id));
-    const txns = (checkingTxnsRes.data ?? []).filter((t) => ids.has(t.account_id));
+    // The bank's balance is the posted (ledger) balance, so pending lines are left out of the walk-back.
+    const txns = (checkingTxnsRes.data ?? []).filter((t) => ids.has(t.account_id) && t.status !== "pending");
     return { balanceCents: live.balance_cents ?? 0, txns, firstOn: txns[0]?.posted_on ?? null };
   };
   const sheetAccounts = { fz: checkingFor("fz"), ym: checkingFor("ym") };
