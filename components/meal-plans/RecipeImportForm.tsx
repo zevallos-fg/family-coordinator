@@ -4,14 +4,27 @@ import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 
-import { importRecipeAction, addRecipeAction, type ManualIngredientRow } from "@/app/(app)/meal-plans/actions";
+import { importRecipeAction, addRecipeAction, sendRecipeLinkToIntake, type ManualIngredientRow } from "@/app/(app)/meal-plans/actions";
+import { shrinkImage } from "@/lib/image/shrink";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { stripDescriptors } from "@/lib/grocery/strip-descriptors";
 
 type Mode = "url" | "photo" | "manual";
 
-const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+// Phone photos are routinely 3–8 MB. Bigger ones are shrunk on the phone
+// (lib/image/shrink.ts) instead of being refused; this is only a sanity cap.
+const MAX_PHOTO_BYTES = 40 * 1024 * 1024;
+
+/** Video posts: the recipe is in the video, so fetching the page can't read it. */
+const VIDEO_HOSTS = /(^|\.)(instagram\.com|instagr\.am|tiktok\.com|youtube\.com|youtu\.be|facebook\.com|fb\.watch)$/i;
+function isVideoLink(url: string): boolean {
+  try {
+    return VIDEO_HOSTS.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
 const SUPPORTED_PHOTO_TYPES = ["image/jpeg", "image/png", "image/webp"];
 const EMPTY_ROW: ManualIngredientRow = { name: "", qty: null, unit: "", notes: "" };
 
@@ -30,6 +43,8 @@ export function RecipeImportForm() {
   // before hydration, so those fields are not exposed to this race and stay as
   // they are rather than being rewritten for a problem they do not have.
   const urlRef = useRef<HTMLInputElement>(null);
+  const [sentToIntake, setSentToIntake] = useState(false);
+  const [offerIntake, setOfferIntake] = useState<string | null>(null);
   const [photoFile, setPhotoFile] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -76,20 +91,37 @@ export function RecipeImportForm() {
     const trimmed = urlRef.current?.value.trim() ?? "";
     if (!trimmed) return;
     try { new URL(trimmed); } catch { setError("Enter a valid URL (e.g. https://allrecipes.com/recipe/...)"); return; }
+    setSentToIntake(false); setOfferIntake(null);
+    if (isVideoLink(trimmed)) { await toIntake(trimmed); return; }
     setLoading(true);
     try {
       const result = await importRecipeAction(trimmed);
-      if (result.error) setError(result.error);
+      if (result.error) { setError(result.error); setOfferIntake(trimmed); }
       else if (result.recipeId) router.push(`/meal-plans/recipes/${result.recipeId}`);
     } finally { setLoading(false); }
   }
 
-  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+  async function toIntake(url: string) {
+    setLoading(true); setError(null);
+    try {
+      const r = await sendRecipeLinkToIntake(url);
+      if (!r.ok) { setError(r.error); return; }
+      setSentToIntake(true); setOfferIntake(null);
+      if (urlRef.current) urlRef.current.value = "";
+    } catch {
+      setError("That didn't go through. Try again.");
+    } finally { setLoading(false); }
+  }
+
+  async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     resetErrors();
-    const file = e.target.files?.[0];
-    if (!file) { setPhotoFile(null); setPhotoPreview(null); return; }
-    if (!SUPPORTED_PHOTO_TYPES.includes(file.type)) { setError("Photo must be JPEG, PNG, or WEBP"); setPhotoFile(null); setPhotoPreview(null); return; }
-    if (file.size > MAX_PHOTO_BYTES) { setError("Photo is larger than 4MB. Try a smaller image."); setPhotoFile(null); setPhotoPreview(null); return; }
+    const picked = e.target.files?.[0];
+    if (!picked) { setPhotoFile(null); setPhotoPreview(null); return; }
+    if (!SUPPORTED_PHOTO_TYPES.includes(picked.type)) { setError("Photo must be JPEG, PNG, or WEBP"); setPhotoFile(null); setPhotoPreview(null); return; }
+    if (picked.size > MAX_PHOTO_BYTES) { setError("That photo is too large to read. Try a screenshot of it."); setPhotoFile(null); setPhotoPreview(null); return; }
+    // Shrunk on the phone so a full-size camera photo fits the upload limit.
+    let file = picked;
+    try { file = await shrinkImage(picked); } catch { /* send as is; the server reports if it's too big */ }
     setPhotoFile(file);
     const reader = new FileReader();
     reader.onload = (ev) => setPhotoPreview(ev.target?.result as string);
@@ -139,7 +171,7 @@ export function RecipeImportForm() {
     <div className="max-w-xl mx-auto px-4 py-8">
       <Link href="/meal-plans/recipes" className="text-sm text-orange-600 hover:text-orange-800 font-medium">← Back to recipes</Link>
       <h1 className="mt-4 text-2xl font-bold text-gray-900">Import a Recipe</h1>
-      <p className="mt-1 text-gray-500 text-sm">Paste a URL, take a photo, or enter a recipe manually.</p>
+      <p className="mt-1 text-gray-500 text-sm">Paste a link (a recipe site or an Instagram video), use a photo, or type it in.</p>
 
       <div role="tablist" aria-label="Import method" className="mt-6 inline-flex rounded-lg border border-amber-200 bg-amber-50 p-1">
         {(["url", "photo", "manual"] as Mode[]).map((m) => (
@@ -155,9 +187,19 @@ export function RecipeImportForm() {
           <div>
             <label htmlFor="url" className="block text-sm font-medium text-gray-700 mb-1">Recipe URL</label>
             <Input id="url" type="url" placeholder="https://www.allrecipes.com/recipe/..." ref={urlRef} required disabled={loading} className="w-full" />
-            <p className="mt-1.5 text-xs text-gray-500">Works with most recipe sites. If a site blocks the fetch, use the From Photo tab instead.</p>
+            <p className="mt-1.5 text-xs text-gray-500">Recipe sites import right away. Instagram, TikTok, YouTube and Facebook videos go to Claude, who watches the video and saves the recipe.</p>
           </div>
+          {sentToIntake && (
+            <div className="rounded-lg bg-amber-50 border border-amber-200 px-4 py-3 text-sm text-amber-900" data-testid="recipe-sent-to-intake">
+              Sent to Claude. It watches the video and saves the recipe here on its next run (every 2 hours, 7 am–11 pm), and answers in your <Link href="/capture" className="underline">Capture inbox</Link>.
+            </div>
+          )}
           {error && <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
+          {offerIntake && !loading && (
+            <button type="button" onClick={() => void toIntake(offerIntake)} className="w-full rounded-lg border border-amber-300 px-4 py-2.5 text-sm text-amber-800" data-testid="recipe-offer-intake">
+              Send it to Claude instead
+            </button>
+          )}
           <Button type="submit" disabled={loading} className="w-full">
             {loading ? <span className="flex items-center justify-center gap-2"><span className="animate-spin">⏳</span>Importing recipe…</span> : "Import Recipe"}
           </Button>
@@ -168,8 +210,11 @@ export function RecipeImportForm() {
         <form onSubmit={handlePhotoSubmit} className="mt-6 space-y-4">
           <div>
             <label htmlFor="photo" className="block text-sm font-medium text-gray-700 mb-1">Recipe Photo</label>
-            <input ref={fileInputRef} id="photo" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={handlePhotoChange} disabled={loading} className="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-orange-600 file:text-white file:font-medium hover:file:bg-orange-700 file:disabled:opacity-50" />
-            <p className="mt-1.5 text-xs text-gray-500">JPEG, PNG, or WEBP — max 4MB.</p>
+            {/* No capture attribute: with it, Android opens the camera only and old
+                photos and screenshots can't be picked. Without it, the phone offers
+                camera or gallery. */}
+            <input ref={fileInputRef} id="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => void handlePhotoChange(e)} disabled={loading} className="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-orange-600 file:text-white file:font-medium hover:file:bg-orange-700 file:disabled:opacity-50" />
+            <p className="mt-1.5 text-xs text-gray-500">Take a photo, or pick one or a screenshot from your gallery. Big photos are shrunk for you.</p>
           </div>
           {photoPreview && (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
