@@ -202,3 +202,61 @@ describe("family-recipe-importer", () => {
     expect(result.error!.code).toBe("budget_exceeded");
   });
 });
+
+describe("family-recipe-importer: photos", () => {
+  beforeEach(() => mockCallSkill.mockReset());
+
+  const PANCAKES = {
+    ok: true as const,
+    data: JSON.stringify({
+      name: "Yogurt Pancakes",
+      servings: 4,
+      totalTimeMin: 20,
+      instructions: ["Whisk the wet ingredients.", "Fold in the dry ingredients.", "Cook on a hot griddle."],
+      ingredients: [
+        { canonicalName: "greek yogurt", quantity: 0.75, unit: "cup", note: null },
+        { canonicalName: "egg", quantity: 2, unit: null, note: null },
+      ],
+    }),
+    usage: { model: "claude-haiku-4-5-20251001", inputTokens: 900, outputTokens: 200, costCents: 0.03 },
+  };
+
+  type Sent = { messages: Array<{ content: Array<{ type: string; source?: { data: string }; text?: string }> }> };
+  const sent = () => (mockCallSkill.mock.calls[0][0] as unknown as Sent).messages[0].content;
+
+  it("reads several photos of one recipe together, in order, and says they are one recipe", async () => {
+    mockCallSkill.mockResolvedValueOnce(PANCAKES);
+    const result = await run(
+      {
+        mode: "image",
+        images: [
+          { base64: "AAA", mimeType: "image/jpeg" },
+          { base64: "BBB", mimeType: "image/png" },
+        ],
+      },
+      TEST_CTX
+    );
+    expect(result.ok).toBe(true);
+    const content = sent();
+    expect(content.filter((c) => c.type === "image").map((c) => c.source?.data)).toEqual(["AAA", "BBB"]);
+    expect(content.at(-1)?.text).toMatch(/2 images are parts of ONE recipe/);
+  });
+
+  it("still takes the original one-photo shape", async () => {
+    mockCallSkill.mockResolvedValueOnce(PANCAKES);
+    const result = await run({ mode: "image", imageBase64: "AAA", imageMimeType: "image/jpeg" }, TEST_CTX);
+    expect(result.ok).toBe(true);
+    expect(sent().filter((c) => c.type === "image")).toHaveLength(1);
+  });
+
+  it("refuses no photos and more than four, without calling the model", async () => {
+    const none = await run({ mode: "image", images: [] }, TEST_CTX);
+    const five = await run(
+      { mode: "image", images: Array.from({ length: 5 }, () => ({ base64: "A", mimeType: "image/jpeg" as const })) },
+      TEST_CTX
+    );
+    expect(none.error?.code).toBe("invalid_input");
+    expect(five.error?.code).toBe("invalid_input");
+    expect(mockCallSkill).not.toHaveBeenCalled();
+  });
+});

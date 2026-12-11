@@ -5,6 +5,7 @@ import { lookupFamily } from "@/lib/auth/current-family";
 import { withSkillContext } from "@/lib/skill-action";
 import * as recipeImporter from "@/skills/family-recipe-importer";
 import { resolveRecipeIngredientIds } from "@/lib/recipes/ingredients";
+import { MAX_RECIPE_IMAGES } from "@/lib/recipes/photo-limits";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -34,37 +35,45 @@ export async function POST(request: Request) {
     const familyId = family.familyId;
 
     // Parse multipart form
+    // Up to MAX_RECIPE_IMAGES photos of the same recipe, sent as repeated
+    // "image" fields. Their total must stay under Vercel's 4.5 MB request
+    // limit; the page shrinks each photo so they fit.
     const formData = await request.formData();
-    const file = formData.get("image");
+    const files = formData.getAll("image").filter((f): f is File => f instanceof File);
 
-    if (!(file instanceof File)) {
+    if (files.length === 0) {
       return NextResponse.json({ error: "No image uploaded" }, { status: 400 });
     }
-    if (file.size === 0) {
+    if (files.length > MAX_RECIPE_IMAGES) {
+      return NextResponse.json({ error: `Up to ${MAX_RECIPE_IMAGES} photos per recipe` }, { status: 400 });
+    }
+    if (files.some((f) => f.size === 0)) {
       return NextResponse.json({ error: "Image file is empty" }, { status: 400 });
     }
-    if (file.size > MAX_IMAGE_BYTES) {
+    const total = files.reduce((n, f) => n + f.size, 0);
+    if (total > MAX_IMAGE_BYTES) {
       return NextResponse.json(
-        { error: `Image must be 4MB or smaller (was ${(file.size / 1024 / 1024).toFixed(1)}MB)` },
+        { error: `Photos must add up to 4MB or less (were ${(total / 1024 / 1024).toFixed(1)}MB)` },
         { status: 400 }
       );
     }
-    if (!SUPPORTED_IMAGE_TYPES.includes(file.type as SupportedImageType)) {
+    const wrongType = files.find((f) => !SUPPORTED_IMAGE_TYPES.includes(f.type as SupportedImageType));
+    if (wrongType) {
       return NextResponse.json(
-        { error: `Image must be JPEG, PNG, or WEBP (got ${file.type})` },
+        { error: `Image must be JPEG, PNG, or WEBP (got ${wrongType.type})` },
         { status: 400 }
       );
     }
 
-    const buffer = Buffer.from(await file.arrayBuffer());
-    const imageBase64 = buffer.toString("base64");
+    const images = await Promise.all(
+      files.map(async (f) => ({
+        base64: Buffer.from(await f.arrayBuffer()).toString("base64"),
+        mimeType: f.type as SupportedImageType,
+      }))
+    );
 
     // Invoke skill
-    const result = await withSkillContext(recipeImporter.run, {
-      mode: "image",
-      imageBase64,
-      imageMimeType: file.type as SupportedImageType,
-    });
+    const result = await withSkillContext(recipeImporter.run, { mode: "image", images });
 
     if (!result.ok) {
       if (result.error?.code === "budget_exceeded") {

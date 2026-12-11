@@ -2,6 +2,7 @@ import { z } from "zod";
 
 import { parseJsonResponse } from "../_lib/parse";
 import { callSkill } from "../_lib/runner";
+import { MAX_RECIPE_IMAGES } from "../../lib/recipes/photo-limits";
 import type { SkillContext, SkillResult, SkillRunner } from "../_lib/types";
 
 import {
@@ -13,7 +14,16 @@ import {
 
 export type Input =
   | { mode: "url"; url: string; html: string }
-  | { mode: "image"; imageBase64: string; imageMimeType: "image/jpeg" | "image/png" | "image/webp" };
+  | {
+      mode: "image";
+      /** One photo (the original shape). */
+      imageBase64?: string;
+      imageMimeType?: ImageMime;
+      /** Several photos of the same recipe, read together (e.g. ingredients, then steps). Up to 4. */
+      images?: Array<{ base64: string; mimeType: ImageMime }>;
+    };
+
+type ImageMime = "image/jpeg" | "image/png" | "image/webp";
 
 export interface Output {
   name: string;
@@ -53,6 +63,13 @@ const outputSchema = z.object({
   sourceUrl: z.string().default(""),
 });
 
+/** The photos to read, whichever shape the caller used. */
+function imagesOf(input: Extract<Input, { mode: "image" }>): Array<{ base64: string; mimeType: ImageMime }> {
+  if (input.images?.length) return input.images;
+  if (input.imageBase64 && input.imageMimeType) return [{ base64: input.imageBase64, mimeType: input.imageMimeType }];
+  return [];
+}
+
 export const run: SkillRunner<Input, Output> = async (
   input,
   ctx: SkillContext
@@ -61,8 +78,10 @@ export const run: SkillRunner<Input, Output> = async (
     if (!input.url?.trim()) return { ok: false, error: { code: "invalid_input", message: "url is required" } };
     if (!input.html?.trim()) return { ok: false, error: { code: "invalid_input", message: "html is required" } };
   } else if (input.mode === "image") {
-    if (!input.imageBase64) return { ok: false, error: { code: "invalid_input", message: "imageBase64 is required" } };
-    if (!input.imageMimeType) return { ok: false, error: { code: "invalid_input", message: "imageMimeType is required" } };
+    const imgs = imagesOf(input);
+    if (imgs.length === 0) return { ok: false, error: { code: "invalid_input", message: "at least one image is required" } };
+    if (imgs.length > MAX_RECIPE_IMAGES) return { ok: false, error: { code: "invalid_input", message: `at most ${MAX_RECIPE_IMAGES} images` } };
+    if (imgs.some((i) => !i.base64 || !i.mimeType)) return { ok: false, error: { code: "invalid_input", message: "each image needs data and a type" } };
   } else {
     return { ok: false, error: { code: "invalid_input", message: "unknown input mode" } };
   }
@@ -85,15 +104,11 @@ export const run: SkillRunner<Input, Output> = async (
             {
               role: "user" as const,
               content: [
-                {
+                ...imagesOf(input).map((img) => ({
                   type: "image" as const,
-                  source: {
-                    type: "base64" as const,
-                    media_type: input.imageMimeType,
-                    data: input.imageBase64,
-                  },
-                },
-                { type: "text" as const, text: buildImageUserPrompt() },
+                  source: { type: "base64" as const, media_type: img.mimeType, data: img.base64 },
+                })),
+                { type: "text" as const, text: buildImageUserPrompt(imagesOf(input).length) },
               ],
             },
           ],

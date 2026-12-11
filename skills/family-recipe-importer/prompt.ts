@@ -81,6 +81,9 @@ Failure mode: if the image does not contain a recipe, return: {"error": "no_reci
 
 Return ONLY the JSON object. No markdown fences. No preamble. If a field cannot be determined, return null — do not omit the key.`;
 
-export function buildImageUserPrompt(): string {
-  return "Extract the recipe from this image into the structured JSON format specified in the system prompt.";
+export function buildImageUserPrompt(count = 1): string {
+  if (count <= 1) {
+    return "Extract the recipe from this image into the structured JSON format specified in the system prompt.";
+  }
+  return `These ${count} images are parts of ONE recipe, in order (for example the ingredients in one and the steps in another, or a recipe that runs over several screenshots). Combine them into a single recipe in the structured JSON format specified in the system prompt. Do not repeat an ingredient or step that appears in more than one image.`;
 }
