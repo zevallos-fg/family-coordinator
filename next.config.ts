@@ -2,6 +2,9 @@ import type { NextConfig } from "next";
 import { withSentryConfig } from "@sentry/nextjs";
 
 const nextConfig: NextConfig = {
+  // The build a copy of the app came from, so an open phone app can notice a
+  // newer release and reload (components/providers/UpdateChecker.tsx).
+  env: { NEXT_PUBLIC_BUILD_SHA: process.env.VERCEL_GIT_COMMIT_SHA ?? "dev" },
   experimental: {
     // Photos are shrunk on the phone to ~1.5 MB (lib/image/shrink.ts); this is
     // the backstop. Vercel itself refuses request bodies over 4.5 MB.

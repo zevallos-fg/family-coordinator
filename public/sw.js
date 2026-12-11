@@ -18,7 +18,8 @@
 
 // v3 (2026-12-10): drops page copies from before Home's Money card linked to
 // Money; a slow Home load had been falling back to that older copy.
-const VERSION = "v3";
+// v4 (2026-12-10): drops page copies from before Money became six pages.
+const VERSION = "v4";
 const STATIC_CACHE = `static-${VERSION}`;
 const PAGE_CACHE = `pages-${VERSION}`;
 const PAGE_TIMEOUT_MS = 3500;
