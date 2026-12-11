@@ -1,5 +1,7 @@
 "use server";
 
+import { captureIntent } from "@/lib/capture/intent";
+import { requireFamily } from "@/lib/auth/current-family";
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import { withSkillContext } from "@/lib/skill-action";
@@ -771,4 +773,32 @@ export async function swapMealEntryAction(entryId: string, newRecipeId: string):
   if (error) return { error: error.message };
   revalidatePath("/meal-plans");
   return {};
+}
+
+/**
+ * Video links (Instagram, TikTok, YouTube, Facebook) can't be read by fetching
+ * the page: the recipe is spoken or shown in the video. They go to the same
+ * intake pipeline as the phone's Share menu: a link in the Capture inbox, which
+ * Claude's scheduled run (every 2 hours, 7 am–11 pm) watches, transcribes and
+ * saves as a recipe, answering on the note. Also offered when a normal recipe
+ * site refuses the import.
+ */
+export async function sendRecipeLinkToIntake(url: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  let clean: string;
+  try {
+    clean = new URL(url.trim()).toString();
+  } catch {
+    return { ok: false, error: "That isn't a link." };
+  }
+  const supabase = await createClient();
+  const { userId, familyId } = await requireFamily();
+  const text = `Recipe to save: ${clean}`;
+  const { error } = await supabase.from("captures").insert({
+    family_id: familyId,
+    text,
+    created_by_user_id: userId,
+    ...captureIntent(text),
+  });
+  if (error) return { ok: false, error: "That didn't go through. Try again." };
+  return { ok: true };
 }
