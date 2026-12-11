@@ -6,6 +6,8 @@ import Link from "next/link";
 
 import { importRecipeAction, addRecipeAction, sendRecipeLinkToIntake, type ManualIngredientRow } from "@/app/(app)/meal-plans/actions";
 import { shrinkImage } from "@/lib/image/shrink";
+import { MAX_RECIPE_IMAGES, perPhotoBytes } from "@/lib/recipes/photo-limits";
+import { ImagePlus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { stripDescriptors } from "@/lib/grocery/strip-descriptors";
@@ -45,8 +47,8 @@ export function RecipeImportForm() {
   const urlRef = useRef<HTMLInputElement>(null);
   const [sentToIntake, setSentToIntake] = useState(false);
   const [offerIntake, setOfferIntake] = useState<string | null>(null);
-  const [photoFile, setPhotoFile] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  // Picked as chosen; shrunk only on send, when the count (and so each photo's share of the size limit) is known.
+  const [photos, setPhotos] = useState<Array<{ file: File; url: string }>>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [manualTitle, setManualTitle] = useState("");
   const [manualServings, setManualServings] = useState<string>("4");
@@ -113,28 +115,34 @@ export function RecipeImportForm() {
     } finally { setLoading(false); }
   }
 
-  async function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
+  function handlePhotoChange(e: React.ChangeEvent<HTMLInputElement>) {
     resetErrors();
-    const picked = e.target.files?.[0];
-    if (!picked) { setPhotoFile(null); setPhotoPreview(null); return; }
-    if (!SUPPORTED_PHOTO_TYPES.includes(picked.type)) { setError("Photo must be JPEG, PNG, or WEBP"); setPhotoFile(null); setPhotoPreview(null); return; }
-    if (picked.size > MAX_PHOTO_BYTES) { setError("That photo is too large to read. Try a screenshot of it."); setPhotoFile(null); setPhotoPreview(null); return; }
-    // Shrunk on the phone so a full-size camera photo fits the upload limit.
-    let file = picked;
-    try { file = await shrinkImage(picked); } catch { /* send as is; the server reports if it's too big */ }
-    setPhotoFile(file);
-    const reader = new FileReader();
-    reader.onload = (ev) => setPhotoPreview(ev.target?.result as string);
-    reader.readAsDataURL(file);
+    const picked = Array.from(e.target.files ?? []);
+    if (fileInputRef.current) fileInputRef.current.value = ""; // the same photo can be picked again after removing it
+    if (!picked.length) return;
+    const ok = picked.filter((f) => SUPPORTED_PHOTO_TYPES.includes(f.type) && f.size <= MAX_PHOTO_BYTES);
+    if (ok.length < picked.length) setError("Some photos were skipped: use JPEG, PNG or WEBP.");
+    setPhotos((prev) => {
+      const room = MAX_RECIPE_IMAGES - prev.length;
+      if (ok.length > room) setError(`Up to ${MAX_RECIPE_IMAGES} photos per recipe.`);
+      return [...prev, ...ok.slice(0, Math.max(0, room)).map((file) => ({ file, url: URL.createObjectURL(file) }))];
+    });
   }
 
-  function clearPhoto() { setPhotoFile(null); setPhotoPreview(null); if (fileInputRef.current) fileInputRef.current.value = ""; }
+  function removePhoto(i: number) {
+    setPhotos((prev) => {
+      URL.revokeObjectURL(prev[i].url);
+      return prev.filter((_, j) => j !== i);
+    });
+  }
 
   async function handlePhotoSubmit(e: React.FormEvent) {
-    e.preventDefault(); resetErrors(); if (!photoFile) return;
-    const formData = new FormData(); formData.append("image", photoFile);
+    e.preventDefault(); resetErrors(); if (!photos.length) return;
     setLoading(true);
     try {
+      // Each photo shrunk to its share of the upload limit, in the order picked.
+      const formData = new FormData();
+      for (const p of photos) formData.append("image", await shrinkImage(p.file, perPhotoBytes(photos.length)));
       const res = await fetch("/api/recipes/import-from-photo", { method: "POST", body: formData });
       const data = await res.json();
       if (!res.ok) { setError(data.error ?? `Server returned ${res.status}`); return; }
@@ -209,29 +217,38 @@ export function RecipeImportForm() {
       {mode === "photo" && (
         <form onSubmit={handlePhotoSubmit} className="mt-6 space-y-4">
           <div>
-            <label htmlFor="photo" className="block text-sm font-medium text-gray-700 mb-1">Recipe Photo</label>
+            <p className="block text-sm font-medium text-gray-700 mb-2">Recipe photos</p>
             {/* No capture attribute: with it, Android opens the camera only and old
-                photos and screenshots can't be picked. Without it, the phone offers
-                camera or gallery. */}
-            <input ref={fileInputRef} id="photo" type="file" accept="image/jpeg,image/png,image/webp" onChange={(e) => void handlePhotoChange(e)} disabled={loading} className="block w-full text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-orange-600 file:text-white file:font-medium hover:file:bg-orange-700 file:disabled:opacity-50" />
-            <p className="mt-1.5 text-xs text-gray-500">Take a photo, or pick one or a screenshot from your gallery. Big photos are shrunk for you.</p>
-          </div>
-          {photoPreview && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3">
-              <div className="flex items-start gap-3">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={photoPreview} alt="Recipe preview" className="h-32 w-32 object-cover rounded-md border border-amber-200" />
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium text-amber-900 truncate">{photoFile?.name}</p>
-                  <p className="text-xs text-amber-700 mt-0.5">{photoFile ? `${(photoFile.size / 1024).toFixed(0)} KB` : ""}</p>
-                  <button type="button" onClick={clearPhoto} disabled={loading} className="mt-2 text-xs text-orange-700 hover:text-orange-900 font-medium">Choose a different photo</button>
+                photos and screenshots can't be picked. Without it the phone offers
+                camera or gallery. `multiple` lets several screenshots be picked at once. */}
+            <input ref={fileInputRef} id="photo" type="file" multiple accept="image/jpeg,image/png,image/webp" onChange={handlePhotoChange} disabled={loading} className="sr-only" />
+            <div className={`grid gap-2 ${photos.length ? "grid-cols-3" : "grid-cols-1"}`}>
+              {photos.map((p, i) => (
+                <div key={p.url} className="relative aspect-[3/4] overflow-hidden rounded-xl border border-amber-200">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- a local preview, not a remote image */}
+                  <img src={p.url} alt={`Photo ${i + 1}`} className="h-full w-full object-cover" />
+                  <span className="absolute left-1.5 top-1.5 rounded-full bg-black/60 px-2 text-xs text-white">{i + 1}</span>
+                  <button type="button" onClick={() => removePhoto(i)} disabled={loading} aria-label={`Remove photo ${i + 1}`}
+                    className="absolute right-1.5 top-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/60 text-white">
+                    <X className="h-4 w-4" aria-hidden />
+                  </button>
                 </div>
-              </div>
+              ))}
+              {photos.length < MAX_RECIPE_IMAGES && (
+                <label htmlFor="photo" data-testid="recipe-photo-pick"
+                  className={`flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-orange-400 p-4 text-center transition active:scale-[0.99] hover:border-orange-600 ${photos.length ? "aspect-[3/4]" : "min-h-36"}`}>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-orange-600 text-white">
+                    <ImagePlus className="h-6 w-6" aria-hidden />
+                  </span>
+                  <span className="text-sm font-medium text-gray-800">{photos.length ? "Add another" : "Add photos"}</span>
+                  {!photos.length && <span className="text-xs text-gray-500">Take one, or pick screenshots from your gallery. Up to {MAX_RECIPE_IMAGES}, e.g. ingredients and steps.</span>}
+                </label>
+              )}
             </div>
-          )}
+          </div>
           {error && <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3 text-sm text-red-700">{error}</div>}
-          <Button type="submit" disabled={loading || !photoFile} className="w-full">
-            {loading ? <span className="flex items-center justify-center gap-2"><span className="animate-spin">⏳</span>Reading recipe from photo…</span> : "Import from Photo"}
+          <Button type="submit" disabled={loading || !photos.length} className="w-full">
+            {loading ? <span className="flex items-center justify-center gap-2"><span className="animate-spin">⏳</span>Reading the recipe…</span> : photos.length > 1 ? `Import from ${photos.length} photos` : "Import from photo"}
           </Button>
         </form>
       )}
