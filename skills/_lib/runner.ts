@@ -204,7 +204,18 @@ export async function callSkill<T = string>(
       // failure nobody finds later — which is how the invalid key went unnoticed
       // from 2026-04-19 to 2026-09-06.
       await recordFailure(supabase, ctx, skillName, model, message);
-      return { ok: false, error: { code: "api_error", message } };
+      // The full upstream text stays in the log above; the person gets a sentence.
+      // A rejected key is not something tapping again can fix, so it says who can.
+      const rejectedKey = upstream && (response.status === 401 || /authentication_error|invalid x-api-key/i.test(text));
+      return {
+        ok: false,
+        error: {
+          code: "api_error",
+          message: rejectedKey
+            ? `The AI service (${upstream}) rejected the app's key, so nothing could be read. Fernando needs to replace the key; your photos and links are fine.`
+            : message,
+        },
+      };
     }
 
     body = await response.json();
