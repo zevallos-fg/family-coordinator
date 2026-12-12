@@ -119,7 +119,9 @@ function json(body: unknown, status = 200, extraHeaders: Record<string, string> 
 /** Tool results are content blocks; isError lets the model see a failure as text. */
 function toolContent(payload: unknown, isError = false) {
   return {
-    content: [{ type: "text", text: JSON.stringify(payload, null, 2) }],
+    // Compact, not indented: indentation was 25-30% of every result's size and
+    // the model reads compact JSON just as well (2026-12-12 usage check).
+    content: [{ type: "text", text: JSON.stringify(payload) }],
     isError,
   };
 }

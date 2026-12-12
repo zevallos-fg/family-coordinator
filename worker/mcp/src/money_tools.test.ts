@@ -75,6 +75,22 @@ describe("find_transactions", () => {
   });
 });
 
+describe("find_transactions: one call for several spellings", () => {
+  it("'amazon,amzn' matches either word in a single query (no second search)", async () => {
+    const { db, calls } = fakeDb({ fin_transactions: [], fin_accounts: [] });
+    await run("find_transactions", db, { text: "amazon,amzn" });
+    const q = decodeURIComponent(calls.selects.find((s) => s.startsWith("fin_transactions?"))!);
+    expect(q).toContain("or=(description.ilike.*amazon*,description.ilike.*amzn*)");
+    expect(q).not.toContain("description=ilike.");
+  });
+  it("an alternative with two words needs both, inside its branch", async () => {
+    const { db, calls } = fakeDb({ fin_transactions: [], fin_accounts: [] });
+    await run("find_transactions", db, { text: "zelle renato, venmo" });
+    const q = decodeURIComponent(calls.selects.find((s) => s.startsWith("fin_transactions?"))!);
+    expect(q).toContain("or=(and(description.ilike.*zelle*,description.ilike.*renato*),description.ilike.*venmo*)");
+  });
+});
+
 describe("add_money_rule and add_budget_category", () => {
   it("adds a rule and re-runs the rules", async () => {
     const { db, calls } = fakeDb({ fin_rules: [] });
