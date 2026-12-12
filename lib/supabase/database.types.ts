@@ -5160,6 +5160,8 @@ export type FinanceFunctions = {
   fn_fin_seed_rules: { Args: { p_family_id: string }; Returns: number }
   // Not in CONTRACT.md's RPC list; defined in the finance migration, granted to anon.
   fn_fin_check_sync_secret: { Args: { p_secret: string }; Returns: boolean }
+  // Sheet Apps Script secret (Vault sheet_sync_secret); granted to anon.
+  fn_fin_check_sheet_secret: { Args: { p_secret: string }; Returns: boolean }
 }
 // ─── END finance ──────────────────────────────────────────────────────────────
 

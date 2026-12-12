@@ -84,6 +84,10 @@
     {
       "version": "20261210080000",
       "name": "cash_flow_sheet_snapshots"
+    },
+    {
+      "version": "20261212190000",
+      "name": "sheet_sync_secret"
     }
   ]
 }
