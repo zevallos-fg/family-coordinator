@@ -13,13 +13,17 @@ const DUE = [
   { kind: "task", source_id: TASK, item: "Fix the Highlander", due_on: "2026-10-03" },
 ];
 const UNDATED = [{ id: DEC, decision: "Install the car seat base" }];
+let lastWhatsDueQuery = "";
 
 function fakeDb() {
   const rpcs: Array<{ fn: string; args: Record<string, unknown> }> = [];
   const inserts: Array<{ table: string; row: Record<string, unknown> }> = [];
   const db = {
-    async select(table: string) {
-      if (table === "v_whats_due") return DUE;
+    async select(table: string, query = "") {
+      if (table === "v_whats_due") {
+        lastWhatsDueQuery = query;
+        return DUE;
+      }
       if (table === "v_memory_decisions_open") return UNDATED;
       if (table === "families") return [{ timezone: "America/New_York" }];
       if (table === "memory_decisions")
@@ -100,5 +104,17 @@ describe("mark_done", () => {
     await expect(call(db, { item: "dirty water" })).rejects.toThrow(/done_at is required/);
     await expect(call(db, { item: "dirty water", done_at: "2099-01-01T00:00:00Z" })).rejects.toThrow(/future/);
     await expect(call(db, { id: "x' or 1=1", done_at: AT })).rejects.toThrow(/uuid/);
+  });
+});
+
+describe("whats_due stays lean", () => {
+  it("asks only for the columns a reader uses, and keeps source_id for mark_done", async () => {
+    const { db } = fakeDb();
+    await HANDLERS.whats_due(db, "u", "f1", {});
+    expect(lastWhatsDueQuery).toMatch(/^select=/);
+    expect(lastWhatsDueQuery).toContain("source_id");
+    for (const dropped of ["family_id,", "owner_user_id", "source_table"]) {
+      expect(lastWhatsDueQuery.split("&")[0]).not.toContain(dropped);
+    }
   });
 });

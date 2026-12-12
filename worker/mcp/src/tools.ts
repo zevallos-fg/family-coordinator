@@ -432,7 +432,7 @@ export const TOOL_DEFINITIONS = [
     inputSchema: {
       type: "object",
       properties: {
-        text: { type: "string", description: "Words in the bank description, e.g. 'amazon', 'zelle renato'." },
+        text: { type: "string", description: "Words in the bank description, e.g. 'amazon', 'zelle renato'. Commas mean either: 'amazon,amzn'." },
         from: { type: "string", description: "YYYY-MM-DD, inclusive." },
         to: { type: "string", description: "YYYY-MM-DD, inclusive." },
         category: { type: "string", description: "A category name or key from budget_categories." },
@@ -1412,7 +1412,13 @@ export const HANDLERS: Record<string, Handler> = {
   },
 
   async whats_due(db, _userId, familyId) {
-    return db.select("v_whats_due", `family_id=eq.${familyId}&order=due_on.asc`);
+    // Only what a reader uses: the family id, table name and owner id on every
+    // row were a third of the result and said nothing (2026-12-12 usage check).
+    // source_id stays: mark_done takes it.
+    return db.select(
+      "v_whats_due",
+      `select=kind,source_id,item,detail,due_on,days_until,bucket,recurring&family_id=eq.${familyId}&order=due_on.asc`
+    );
   },
 
   async add_grocery(db, _userId, familyId, args) {
@@ -1802,9 +1808,17 @@ export const HANDLERS: Record<string, Handler> = {
     ];
     const text = str(args, "text", false);
     if (text) {
-      // Words in any order, spacing ignored: each word must appear.
-      for (const w of text.split(/\s+/).filter(Boolean).slice(0, 5)) {
-        q.push(`description=ilike.${encodeURIComponent(`*${w.replace(/[*,()]/g, "")}*`)}`);
+      // Commas separate alternatives ("amazon,amzn": either one), so one call
+      // covers what used to take two searches returning the same rows. Within an
+      // alternative, words in any order, spacing ignored: each word must appear.
+      const clean = (w: string) => w.replace(/[*,()."]/g, "");
+      const alts = text.split(",").map((a) => a.split(/\s+/).map(clean).filter(Boolean).slice(0, 5)).filter((a) => a.length).slice(0, 5);
+      if (alts.length === 1) {
+        for (const w of alts[0]) q.push(`description=ilike.${encodeURIComponent(`*${w}*`)}`);
+      } else if (alts.length > 1) {
+        const branch = (ws: string[]) =>
+          ws.length === 1 ? `description.ilike.*${ws[0]}*` : `and(${ws.map((w) => `description.ilike.*${w}*`).join(",")})`;
+        q.push(`or=${encodeURIComponent(`(${alts.map(branch).join(",")})`)}`);
       }
     }
     const from = str(args, "from", false);
