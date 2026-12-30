@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 import {
+  NOT_SURE,
   ON_HER_OWN,
   SettleError,
   byMethod,
   byNap,
-  defaultWorked,
   fmtMin,
   sleepRows,
   sleepSettleFields,
   toggleTry,
+  trueSleepPayload,
+  workedAnswer,
 } from "./settle";
 
 // Local times (tests run in America/New_York).
@@ -24,9 +26,22 @@ describe("settling taps", () => {
     expect(toggleTry(tried, "breastfeed", t(22, "08:40")).map((x) => x.method)).toEqual(["walk"]);
     expect(() => toggleTry([], "bounce", t(22, "08:22"))).toThrow(SettleError);
   });
-  it("defaults what worked to the last thing tried, or on her own", () => {
-    expect(defaultWorked([])).toBe(ON_HER_OWN);
-    expect(defaultWorked([{ method: "breastfeed", at: "" }, { method: "walk", at: "" }])).toBe("walk");
+  it('counts "own" only when someone said so', () => {
+    expect(trueSleepPayload({ worked: ON_HER_OWN, tried: [] })).toEqual({ tried: [] });
+    expect(trueSleepPayload(workedAnswer(ON_HER_OWN))).toEqual({ worked: ON_HER_OWN, own_confirmed: true });
+    // Changing the answer drops the old confirmation.
+    expect(trueSleepPayload({ ...workedAnswer(ON_HER_OWN), ...workedAnswer("rock") })).toEqual({ worked: "rock" });
+    expect(sleepSettleFields({ asleepAt: t(22, "08:50"), worked: "own" })).toEqual({ worked: "own", own_confirmed: true });
+    const { rows } = sleepRows(
+      [
+        sleep("old", t(20, "08:00"), t(20, "09:00"), { worked: "own" }),
+        sleep("said", t(20, "11:00"), t(20, "12:00"), workedAnswer("own")),
+        sleep("unsure", t(20, "14:00"), t(20, "15:00"), workedAnswer(NOT_SURE)),
+      ],
+      NOW
+    );
+    expect(rows.map((r) => r.worked)).toEqual([null, "own", null]);
+    expect(byMethod(rows, [])).toEqual([{ method: "own", worked: 1, tried: 1, settleMedWhenWorked: null }]);
   });
   it("validates the summary a sleep carries", () => {
     expect(sleepSettleFields({ settleStartedAt: t(22, "08:22"), asleepAt: t(22, "08:50"), tried: ["breastfeed", "walk"], worked: "walk", mood: "fussy" })).toEqual({

@@ -30,7 +30,9 @@ import {
   sleepSettleFields,
   trialPayload,
   trialsFrom,
+  trueSleepPayload,
 } from "../../../lib/baby/settle";
+import { helpLabel, helpOf, putHelp, removeHelp } from "../../../lib/baby/help";
 // Shared with the app so an event booked in chat starts with exactly the same
 // sourced checklist as one added on the Plan screen.
 import { starterItems } from "../../../lib/plan/events";
@@ -681,12 +683,31 @@ export const TOOL_DEFINITIONS = [
           description: "ISO-8601. When settling began (started trying to put them down). started_at is when they actually fell asleep.",
         },
         tried: { type: "array", items: { type: "string", enum: METHOD_VALUES }, description: "Everything tried to settle them, in order." },
-        worked: { type: "string", enum: WORKED_VALUES, description: "What finally worked; 'own' = fell asleep on their own." },
+        worked: { type: "string", enum: WORKED_VALUES, description: "What finally worked, only if they said. 'own' = fell asleep on their own with no help: never assume it. 'unknown' = they don't know." },
         mood: { type: "string", enum: MOOD_VALUES, description: "How they went down." },
         put_down: { type: "string", enum: PUT_DOWN_VALUES, description: "How they were when laid down: asleep, drowsy or awake." },
         note: { type: "string" },
       },
       required: ["kid", "started_at"],
+    },
+  },
+  {
+    name: "log_night_help",
+    description:
+      "Record that a parent helped the child back to sleep in the middle of a sleep ('10:30, I rocked her'). It goes inside the " +
+      "sleep that covers that time, running or finished; the sleep is not ended or split. Leave back_asleep_at out if they " +
+      "didn't say: never guess it. Calling again with the same `at` corrects that entry, keeping what you leave out; " +
+      "remove: true deletes it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        kid: KID,
+        at: WHEN("When the child needed help."),
+        did: { type: "string", enum: METHOD_VALUES, description: "What was done, if said. breastfeed = fed." },
+        back_asleep_at: { type: "string", description: "ISO-8601. When they were asleep again, only if said." },
+        remove: { type: "boolean" },
+      },
+      required: ["kid", "at"],
     },
   },
   {
@@ -1966,7 +1987,12 @@ export const HANDLERS: Record<string, Handler> = {
         start: local(r.started_at),
         end: r.ended_at ? local(r.ended_at) : undefined,
         minutes: r.ended_at ? Math.round((Date.parse(r.ended_at) - Date.parse(r.started_at)) / 60000) : undefined,
-        details: r.payload && typeof r.payload === "object" && Object.keys(r.payload as object).length ? r.payload : undefined,
+        details: ((p) => (Object.keys(p).length ? p : undefined))(
+          // An old "own" the app filled in by itself is not something they said.
+          r.event_type === "sleep" || r.event_type === "settle"
+            ? trueSleepPayload(r.payload as Record<string, unknown> | null)
+            : ((r.payload ?? {}) as Record<string, unknown>)
+        ),
       })),
     };
   },
@@ -2251,6 +2277,34 @@ export const HANDLERS: Record<string, Handler> = {
     return { recorded: "sleep", id: row.id, kid: kid.name, running: !endedAt };
   },
 
+  async log_night_help(db, _userId, familyId, args) {
+    const kid = await resolveKid(db, familyId, str(args, "kid"));
+    const at = requiredTimestamp(args, "at");
+    const end = optionalTimestamp(args, "back_asleep_at");
+    const found = await db.select<{ id: string; started_at: string; ended_at: string | null; payload: unknown }>(
+      "baby_events",
+      `select=id,started_at,ended_at,payload&kid_id=eq.${kid.id}&event_type=eq.sleep` +
+        `&started_at=lte.${encodeURIComponent(at)}&order=started_at.desc&limit=1`
+    );
+    const sleep = found[0];
+    if (!sleep || (sleep.ended_at && Date.parse(sleep.ended_at) < Date.parse(at))) {
+      throw new ToolError(`no sleep of ${kid.name}'s covers that time; check the time, or log the sleep first`);
+    }
+    const help = helpOf(sleep.payload);
+    // The app keeps seconds; people say minutes.
+    const same = help.find((h) => Math.floor(Date.parse(h.at) / 60_000) === Math.floor(Date.parse(at) / 60_000));
+    if (args.remove === true && !same) throw new ToolError("no help is recorded at that time");
+    const did = str(args, "did", false) || same?.did || null;
+    const next =
+      args.remove === true
+        ? removeHelp(help, same!.at)
+        : settleFields(() =>
+            putHelp(help, { at: same?.at ?? at, end: end ?? same?.end ?? null, did }, { startedAt: sleep.started_at, endedAt: sleep.ended_at }, Date.now(), same?.at)
+          );
+    await db.rpc("fn_baby_update", { p_id: sleep.id, p_payload: { ...((sleep.payload ?? {}) as object), help: next } });
+    return { recorded: args.remove === true ? "night_help_removed" : "night_help", kid: kid.name, sleep_id: sleep.id, times_helped_this_sleep: next.length };
+  },
+
   async log_settle_attempt(db, userId, familyId, args) {
     const kid = await resolveKid(db, familyId, str(args, "kid"));
     const startedAt = requiredTimestamp(args, "started_at");
@@ -2390,6 +2444,8 @@ export const HANDLERS: Record<string, Handler> = {
         worked: r.worked ? methodLabel(r.worked) : null,
         mood: r.mood,
         put_down: r.putDown,
+        first_stretch_min: r.firstStretchMin,
+        helped: r.help.map((h) => ({ at: clock(Date.parse(h.at)), did: helpLabel(h.did), back_asleep: h.end ? clock(Date.parse(h.end)) : null })),
         location: r.location,
       })),
       stopped_attempts: failed.map((f) => ({ at: new Date(f.at).toISOString(), minutes: f.minutes, tried: f.tried.map(methodLabel), mood: f.mood })),
@@ -2415,7 +2471,8 @@ export const HANDLERS: Record<string, Handler> = {
         .map((n) => ({ category: n.payload.category, text: n.payload.text, detail: n.payload.detail ?? null, source: n.payload.source })),
       definitions:
         "Awake before = from the previous wake to when settling began (to asleep if no settling was logged). Gaps over 12h are left " +
-        "blank. Sleeps over 16h are excluded as entry errors. Reference notes were written for Leo at 7-15 months.",
+        "blank. First stretch = from falling asleep to the first time a parent helped or they woke. worked: null = nobody said. " +
+        "Sleeps over 16h are excluded as entry errors. Reference notes were written for Leo at 7-15 months.",
     };
   },
 

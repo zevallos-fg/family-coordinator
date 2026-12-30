@@ -1,5 +1,6 @@
 import { formatDuration } from "./format";
-import { methodLabel, moodLabel, putDownLabel } from "./settle";
+import { methodLabel, moodLabel, putDownLabel, trueSleepPayload } from "./settle";
+import { helpOf } from "./help";
 import { bottleAmountLabel, isBottle } from "./bottle";
 import { growthSummary } from "./growth";
 import { SIZE_LABELS } from "./events";
@@ -120,7 +121,7 @@ export function eventSummary(
   payload: Payload | null | undefined,
   opts?: { markNextSide?: boolean }
 ): string | null {
-  const p = payload ?? {};
+  const p = (eventType === "sleep" ? trueSleepPayload(payload) : payload) ?? {};
   switch (eventType) {
     case "feed":
       return feedSummary(p, opts);
@@ -134,6 +135,7 @@ export function eventSummary(
         str(p, "worked") ? methodLabel(str(p, "worked")) : null,
         str(p, "mood") ? moodLabel(str(p, "mood")) : null,
         str(p, "put_down") ? `put down ${putDownLabel(str(p, "put_down")).toLowerCase()}` : null,
+        helpOf(p).length ? `helped ${helpOf(p).length}×` : null,
       ]
         .filter(Boolean)
         .join(" · ") || null;

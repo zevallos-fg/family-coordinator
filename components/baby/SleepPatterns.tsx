@@ -21,6 +21,7 @@ import {
   type SleepRow,
   type Trial,
 } from "@/lib/baby/settle";
+import { helpLabel } from "@/lib/baby/help";
 import { useSleepTrials } from "./SleepTrials";
 
 const RANGES = [7, 14, 30] as const;
@@ -128,6 +129,7 @@ function rowLine(r: SleepRow, withHead = true) {
     r.awakeBeforeMin !== null ? `awake ${fmtMin(r.awakeBeforeMin)}` : null,
     r.settleMin !== null ? `settled in ${fmtMin(r.settleMin)}` : null,
     r.durationMin !== null ? `slept ${fmtMin(r.durationMin)}` : "still asleep",
+    r.help.length ? `first stretch ${fmtMin(r.firstStretchMin)} · helped ${r.help.length}× (${r.help.map((h) => `${time(Date.parse(h.at))} ${helpLabel(h.did).toLowerCase()}`).join(", ")})` : null,
     r.tried.length ? `tried ${r.tried.map(methodLabel).join(" → ")}` : null,
     r.worked ? `worked: ${methodLabel(r.worked)}` : null,
     r.mood ? moodLabel(r.mood) : null,

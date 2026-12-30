@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { Json } from "@/lib/supabase/database.types";
 import { deleteWithUndo } from "@/lib/undo";
 import { updateEvent } from "@/lib/baby/write";
+import { trueSleepPayload, workedAnswer } from "@/lib/baby/settle";
 import {
   EVENT_LABEL,
   type BabyEvent,
@@ -76,7 +77,7 @@ function EventRow({
   const [note, setNote] = useState(event.note ?? "");
   const [saving, setSaving] = useState(false);
 
-  const payload = (event.payload ?? {}) as Record<string, Json>;
+  const payload = (event.event_type === "sleep" ? trueSleepPayload(event.payload as Record<string, Json> | null) : (event.payload ?? {})) as Record<string, Json>;
   const running =
     event.ended_at === null && !["diaper", "growth", "medicine"].includes(event.event_type);
 
@@ -176,7 +177,7 @@ function EventRow({
                         // Tapping the answer again clears it. Nothing here is
                         // required, and a wrong chip must be as cheap to undo as
                         // it was to set.
-                        save({ payload: { [group.key]: current === option ? null : option } })
+                        save({ payload: group.key === "worked" ? workedAnswer(current === option ? null : option) : { [group.key]: current === option ? null : option } })
                       }
                       className={`rounded-full px-3 py-1 text-xs disabled:opacity-50 ${
                         current === option
@@ -184,7 +185,7 @@ function EventRow({
                           : "bg-white text-stone-600 ring-1 ring-stone-200"
                       }`}
                     >
-                      {option}
+                      {group.optionLabels?.[option] ?? option}
                     </button>
                   ))}
                 </div>
