@@ -233,10 +233,19 @@ test("one tap logs a diaper and one tap starts a feed once the baby exists", asy
   await page.getByTestId("settle-mood-fussy").click();
   await expect(page.getByTestId("settle-mood-fussy")).toHaveAttribute("aria-pressed", "true");
   await page.getByTestId("settle-asleep").click();
-  // Two tried: it asks which worked, with the last one preselected.
-  await page.getByTestId("settle-worked-save").click();
+  // The sleep starts at once; what worked is asked after, and never assumed.
   await expect(page.getByTestId("sleep-toggle")).toHaveAttribute("data-running", "true");
+  await page.getByTestId("worked-walk").click();
+  await expect(page.getByTestId("ask-worked")).toHaveCount(0);
   await expect(page.getByTestId("sleep-settled")).toContainText("Walk");
+
+  // Help in the middle of it: three taps, and the sleep keeps running.
+  await page.getByTestId("help-start").click();
+  await page.getByTestId("help-did-rock").click();
+  await expect(page.getByTestId("help-did-rock")).toHaveAttribute("aria-pressed", "true");
+  await page.getByTestId("help-end").click();
+  await expect(page.getByTestId("help-row")).toContainText("Rock");
+  await expect(page.getByTestId("sleep-toggle")).toHaveAttribute("data-running", "true");
 
   const settled = await admin
     .from("baby_events")
@@ -245,7 +254,7 @@ test("one tap logs a diaper and one tap starts a feed once the baby exists", asy
     .eq("event_type", "sleep")
     .is("ended_at", null)
     .single();
-  expect(settled.data!.payload).toMatchObject({ tried: ["breastfeed", "walk"], worked: "walk", mood: "fussy" });
+  expect(settled.data!.payload).toMatchObject({ tried: ["breastfeed", "walk"], worked: "walk", mood: "fussy", help: [{ did: "rock" }] });
   const settle = await admin.from("baby_events").select("ended_at, payload").eq("family_id", familyId).eq("event_type", "settle").single();
   expect(settle.data!.payload).toMatchObject({ outcome: "asleep", sleep_id: settled.data!.id });
   expect(new Date(settle.data!.ended_at!).getTime()).toBe(new Date(settled.data!.started_at).getTime());

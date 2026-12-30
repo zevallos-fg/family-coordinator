@@ -14,7 +14,8 @@ import { visibleChipGroups, type BabyEventType } from "@/lib/baby/events";
 import { formatClock, secondsBetween } from "@/lib/baby/format";
 import { AAP_SAFE_SLEEP } from "@/lib/baby/glance";
 import { spanProblem, startProblem } from "@/lib/baby/plausible";
-import { MOODS, PUT_DOWN, SOOTHE_METHODS, ON_HER_OWN, SettleError, fmtMin, methodLabel, moodLabel, putDownLabel, sleepSettleFields } from "@/lib/baby/settle";
+import { MOODS, PUT_DOWN, SOOTHE_METHODS, ON_HER_OWN, SettleError, fmtMin, methodLabel, moodLabel, putDownLabel, sleepSettleFields, trueSleepPayload, workedAnswer, NOT_SURE } from "@/lib/baby/settle";
+import { NightHelp } from "./NightHelp";
 import { SettlePanel } from "./SettlePanel";
 import { SleepTrials } from "./SleepTrials";
 import type { Json } from "@/lib/supabase/database.types";
@@ -97,18 +98,26 @@ export function TimerPage({
     start.reset();
   }
 
+  const truePayload = (p: Json | null | undefined) =>
+    (type === "sleep" ? trueSleepPayload(p as Record<string, Json> | null) : (p ?? {})) as Record<string, Json>;
+
   async function setDetail(key: string, value: string | null) {
     const target = open ?? lane.events.find((e) => e.event_type === type);
     if (!target) return;
-    const current = (target.payload ?? {}) as Record<string, Json>;
-    const result = await updateEvent({ id: target.id, payload: { ...current, [key]: value } });
+    const current = truePayload(target.payload);
+    const change: Record<string, Json> = type === "sleep" && key === "worked" ? workedAnswer(value) : { [key]: value };
+    const result = await updateEvent({ id: target.id, payload: { ...current, ...change } });
     if (!result.ok) toast.error(result.message);
     else await lane.refresh();
   }
 
   const elapsed = open ? (secondsBetween(open.started_at, nowMs) ?? 0) : 0;
   const latest = open ?? lane.events.find((e) => e.event_type === type) ?? null;
-  const payload = (latest?.payload ?? {}) as Record<string, Json>;
+  const payload = truePayload(latest?.payload);
+  // Settled, and nobody has said what did it yet: ask, with what was tried first.
+  const askWorked = type === "sleep" && !!open && typeof payload.settle_started_at === "string" && typeof payload.worked !== "string";
+  const triedList = Array.isArray(payload.tried) ? payload.tried.map(String) : [];
+  const workedOptions = [...triedList, ...SOOTHE_METHODS.map((m) => m.value as string).filter((v) => !triedList.includes(v)), ON_HER_OWN, NOT_SURE];
   const groups = visibleChipGroups(type, payload);
 
   return (
@@ -169,6 +178,26 @@ export function TimerPage({
         </p>
       )}
 
+      {askWorked && (
+        <section className="space-y-2 rounded-2xl bg-stone-100 p-3" data-testid="ask-worked">
+          <p className="text-sm text-stone-800">What worked?</p>
+          <div className="flex flex-wrap gap-2">
+            {workedOptions.map((v) => (
+              <button
+                key={v}
+                type="button"
+                data-testid={`worked-${v}`}
+                onClick={() => void setDetail("worked", v)}
+                className={`min-h-11 rounded-full px-4 text-sm ${triedList.includes(v) ? "bg-white text-violet-600 ring-2 ring-violet-600" : "bg-white text-stone-700 ring-1 ring-stone-200"}`}
+              >
+                {methodLabel(v)}
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+      {type === "sleep" && open && <NightHelp key={open.id} event={open} onChanged={lane.refresh} />}
+
       {type === "sleep" && (
         <Link href="/baby/sleep/patterns" className="block text-center text-sm text-violet-600" data-testid="sleep-patterns-link">
           Settling patterns →
@@ -178,7 +207,7 @@ export function TimerPage({
 
       {latest && groups.length > 0 && (
         <section className="space-y-3 rounded-2xl border border-stone-200 bg-white p-4">
-          {groups.map((group) => {
+          {groups.filter((g) => !(askWorked && g.key === "worked")).map((group) => {
             const current = payload[group.key] as string | undefined;
             return (
               <div key={group.key} className="space-y-1.5">

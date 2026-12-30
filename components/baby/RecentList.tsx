@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import { deleteWithUndo } from "@/lib/undo";
 import { updateEvent } from "@/lib/baby/write";
 import { isBottle } from "@/lib/baby/bottle";
+import { trueSleepPayload, workedAnswer } from "@/lib/baby/settle";
+import { HelpList } from "./NightHelp";
 import { Segmented } from "./Segmented";
 import { EVENT_LABEL, visibleChipGroups, type BabyEvent } from "@/lib/baby/events";
 import { eventDuration, eventSummary } from "@/lib/baby/summary";
@@ -84,7 +86,7 @@ export function RecentRow({
   onToggle: () => void;
   onChanged: () => void;
 }) {
-  const payload = (event.payload ?? {}) as Record<string, Json>;
+  const payload = (event.event_type === "sleep" ? trueSleepPayload(event.payload as Record<string, Json> | null) : (event.payload ?? {})) as Record<string, Json>;
   // Diapers and growth are instants: they have a start and never an end, so
   // they get no "Ended" field rather than one that is always empty.
   // Instants: a start and never an end. A medicine dose is given, not timed.
@@ -256,10 +258,17 @@ export function RecentRow({
                 testIdPrefix={`edit-chip-${group.key}`}
                 // The payload is replaced wholesale rather than merged, so a
                 // cleared answer really is cleared.
-                onChange={(next) => void patch({ payload: { ...payload, [group.key]: next } })}
+                onChange={(next) => void patch({ payload: { ...payload, ...(group.key === "worked" ? workedAnswer(next ?? null) : { [group.key]: next }) } })}
               />
             </div>
           ))}
+
+          {event.event_type === "sleep" && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] uppercase tracking-wide text-stone-400">Help during this sleep</p>
+              <HelpList event={event} onChanged={onChanged} />
+            </div>
+          )}
 
           <button
             type="button"

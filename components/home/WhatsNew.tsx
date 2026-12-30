@@ -9,7 +9,7 @@ import { Sparkles, X } from "lucide-react";
  * person outside the calendar-sync account has to do (share their Google
  * Calendar with it). Dismissed for good on this phone; nothing to set up.
  */
-const KEY = "whats-new-2026-12-08";
+const KEY = "whats-new-2026-12-30";
 
 export function WhatsNew({ shareWith }: { shareWith: string | null }) {
   const [open, setOpen] = useState(false);
@@ -44,17 +44,11 @@ export function WhatsNew({ shareWith }: { shareWith: string | null }) {
       </span>
       <ul className="space-y-1 text-xs text-stone-800">
         <li>
-          <Link href="/baby" className="underline decoration-stone-300">Sleep</Link>: &quot;What we&apos;re trying&quot; with notes, and how they were put down.
+          <Link href="/baby/sleep" className="underline decoration-stone-300">Sleep</Link>: tap <span className="font-medium">I helped them</span> when you help mid-sleep. It stays one night, and the time is kept.
         </li>
-        <li>
-          <Link href="/calendar" className="underline decoration-stone-300">Family calendar</Link>: kids&apos; events next to our calendars and work time.
-        </li>
-        <li>
-          Paste a reel, link or question into <Link href="/capture" className="underline decoration-stone-300">Capture</Link>; Claude saves it and the answer shows there.
-        </li>
-        <li>
-          <Link href="/ideas" className="underline decoration-stone-300">Ideas</Link>: trips, activities and things to try, from what we share.
-        </li>
+        <li>&quot;What worked&quot; is never filled in for you anymore. The old &quot;On their own&quot; entries no longer count.</li>
+        <li>New choices: hand on chest, pacifier, white noise up, picked up.</li>
+        <li>Missed one? Open the sleep in History and add it afterwards.</li>
       </ul>
       {shareWith && (
         <p className="mt-2 border-t border-stone-200 pt-2 text-xs text-stone-800">

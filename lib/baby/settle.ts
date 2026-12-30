@@ -19,6 +19,7 @@
  * the caller's zone (the app runs in the family's; the connector passes it).
  */
 
+import { firstStretchMin, helpOf, type Help } from "./help";
 import { implausible } from "./plausible";
 
 export const SOOTHE_METHODS = [
@@ -29,15 +30,22 @@ export const SOOTHE_METHODS = [
   { value: "walk", label: "Walk" },
   // Stored as "wrap" (Yenny's first word for it); shown as Swaddle.
   { value: "wrap", label: "Swaddle" },
+  // Yenny's own list (2026-12-29). Without them "Other" was picked 92 times.
+  { value: "hand", label: "Hand on chest" },
+  { value: "pacifier", label: "Pacifier" },
+  { value: "noise", label: "White noise up" },
+  { value: "pickup", label: "Picked up" },
   { value: "other", label: "Other" },
 ] as const;
 export type Method = (typeof SOOTHE_METHODS)[number]["value"];
 /** "Worked" can also be: nothing — she fell asleep on her own. */
 export const ON_HER_OWN = "own";
 export const METHOD_VALUES: string[] = SOOTHE_METHODS.map((m) => m.value);
-export const WORKED_VALUES: string[] = [...METHOD_VALUES, ON_HER_OWN];
+/** A parent's answer when they don't know. An answer, so it isn't asked again. */
+export const NOT_SURE = "unknown";
+export const WORKED_VALUES: string[] = [...METHOD_VALUES, ON_HER_OWN, NOT_SURE];
 export const methodLabel = (v: string | null | undefined) =>
-  v === ON_HER_OWN ? "On their own" : (SOOTHE_METHODS.find((m) => m.value === v)?.label ?? v ?? "");
+  v === ON_HER_OWN ? "On their own" : v === NOT_SURE ? "Not sure" : (SOOTHE_METHODS.find((m) => m.value === v)?.label ?? v ?? "");
 
 export const MOODS = [
   { value: "calm", label: "Calm" },
@@ -76,11 +84,23 @@ export function toggleTry(tried: Try[], method: string, atIso: string): Try[] {
 }
 
 /**
- * What worked, unless she says otherwise: the only thing tried, or the last
- * thing tried, or "on her own" when nothing was.
+ * What worked is only ever what someone answered. Until 2026-12-30 the app
+ * saved "own" by itself whenever no method had been tapped: all 98 such sleeps
+ * were that default, and it was never once true. So "own" counts only with
+ * `own_confirmed`, which a tap (or Claude being told) sets. The old rows are left
+ * as they are and read as unanswered, and so is anything a phone still running
+ * the old app sends.
  */
-export function defaultWorked(tried: Try[]): string {
-  return tried.length ? tried[tried.length - 1].method : ON_HER_OWN;
+export function workedAnswer(value: string | null): { worked: string | null; own_confirmed?: true } {
+  return value === ON_HER_OWN ? { worked: value, own_confirmed: true } : { worked: value };
+}
+
+/** A sleep's payload without an "own" nobody said. Everything that shows or edits one reads this. */
+export function trueSleepPayload<T extends Record<string, unknown>>(payload: T | null | undefined): T {
+  const p = { ...(payload ?? {}) } as Record<string, unknown>;
+  if (p.worked === ON_HER_OWN && p.own_confirmed !== true) delete p.worked;
+  if (p.worked !== ON_HER_OWN) delete p.own_confirmed;
+  return p as T;
 }
 
 /** The flat summary a sleep row carries. Validated: used by the app and the connector. */
@@ -91,8 +111,8 @@ export function sleepSettleFields(input: {
   worked?: unknown;
   mood?: unknown;
   putDown?: unknown;
-}): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {};
+}): Record<string, string | string[] | true> {
+  const out: Record<string, string | string[] | true> = {};
   if (input.settleStartedAt) {
     const s = Date.parse(input.settleStartedAt);
     const a = Date.parse(input.asleepAt);
@@ -111,6 +131,7 @@ export function sleepSettleFields(input: {
     const w = String(input.worked);
     if (!WORKED_VALUES.includes(w)) throw new SettleError(`worked: unknown "${w}" (use ${WORKED_VALUES.join(", ")})`);
     out.worked = w;
+    if (w === ON_HER_OWN) out.own_confirmed = true;
   }
   if (input.mood !== undefined && input.mood !== null && input.mood !== "") {
     const m = String(input.mood);
@@ -154,6 +175,10 @@ export type SleepRow = {
   mood: string | null;
   location: string | null;
   putDown: string | null;
+  /** Times a parent helped them back to sleep during it. */
+  help: Help[];
+  /** Asleep to the first help or the waking, whichever came first. */
+  firstStretchMin: number | null;
 };
 
 export type FailedSettle = { id: string; at: number; minutes: number | null; tried: string[]; mood: string | null };
@@ -194,7 +219,8 @@ export function sleepRows(events: Ev[], nowMs: number, timeZone?: string): { row
   const napCount = new Map<string, number>();
   let lastWake: number | null = null;
   for (const e of sleeps) {
-    const p = (e.payload ?? {}) as Record<string, unknown>;
+    const p = trueSleepPayload(e.payload as Record<string, unknown> | null);
+    const help = helpOf(p);
     const asleepAt = Date.parse(e.started_at);
     const wokeAt = e.ended_at ? Date.parse(e.ended_at) : null;
     const settleStart = typeof p.settle_started_at === "string" && Number.isFinite(Date.parse(p.settle_started_at)) ? Date.parse(p.settle_started_at) : null;
@@ -221,10 +247,13 @@ export function sleepRows(events: Ev[], nowMs: number, timeZone?: string): { row
       awakeBeforeMin,
       durationMin: wokeAt !== null ? Math.round((wokeAt - asleepAt) / MIN) : null,
       tried: Array.isArray(p.tried) ? (p.tried as unknown[]).map(String) : [],
-      worked: typeof p.worked === "string" ? p.worked : null,
+      // "Not sure" is an answer on screen, and no evidence for any method here.
+      worked: typeof p.worked === "string" && p.worked !== NOT_SURE ? p.worked : null,
       mood: typeof p.mood === "string" ? p.mood : null,
       location: typeof p.location === "string" ? p.location : null,
       putDown: typeof p.put_down === "string" ? p.put_down : null,
+      help,
+      firstStretchMin: firstStretchMin(asleepAt, wokeAt, help),
     });
     if (wokeAt !== null && (lastWake === null || wokeAt > lastWake)) lastWake = wokeAt;
   }

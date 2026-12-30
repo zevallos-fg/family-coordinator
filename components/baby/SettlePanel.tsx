@@ -8,11 +8,8 @@ import { startProblem } from "@/lib/baby/plausible";
 import {
   MOODS,
   PUT_DOWN,
-  ON_HER_OWN,
   SOOTHE_METHODS,
-  defaultWorked,
   fmtMin,
-  methodLabel,
   toggleTry,
   type SettlePayload,
 } from "@/lib/baby/settle";
@@ -51,7 +48,6 @@ export function SettlePanel({
 }) {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [choosing, setChoosing] = useState<string | null>(null);
 
   const mine = (e: BabyEvent) => kidId === null || e.kid_id === kidId;
   const open = events.find((e) => e.event_type === "settle" && e.ended_at === null && mine(e)) ?? null;
@@ -98,11 +94,13 @@ export function SettlePanel({
     await onChanged();
   }
 
-  async function asleep(worked: string) {
+  async function asleep() {
     if (!open || !kidId || busy) return;
     setBusy(true);
     const at = new Date().toISOString();
-    // The sleep starts now, carrying the settling summary; the settle row then
+    // The sleep starts now, carrying the settling summary; what worked is asked
+    // after, on the running sleep, so answering never delays the clock and not
+    // answering never makes one up. The settle row then
     // closes at the same instant and points at it.
     const sleep = await toggleTimer({
       familyId,
@@ -112,7 +110,6 @@ export function SettlePanel({
       payload: {
         settle_started_at: open.started_at,
         tried: tried.map((t) => t.method),
-        worked,
         ...(payload.mood ? { mood: payload.mood } : {}),
         ...(payload.put_down ? { put_down: payload.put_down } : {}),
         settle_id: open.id,
@@ -126,10 +123,9 @@ export function SettlePanel({
     const closed = await updateEvent({
       id: open.id,
       endedAt: at,
-      payload: { ...payload, worked, outcome: "asleep", ...(sleep.id ? { sleep_id: sleep.id } : {}) } as unknown as Record<string, Json>,
+      payload: { ...payload, outcome: "asleep", ...(sleep.id ? { sleep_id: sleep.id } : {}) } as unknown as Record<string, Json>,
     });
     setBusy(false);
-    setChoosing(null);
     if (!closed.ok) toast.error("Asleep is logged, but the settling entry didn't close. Fix it in history.");
     else toast.success(`Asleep — settled in ${fmtMin(Math.round((Date.parse(at) - Date.parse(open.started_at)) / 60_000))}`);
     await onChanged();
@@ -250,38 +246,15 @@ export function SettlePanel({
         </div>
       </div>
 
-      {choosing !== null ? (
-        <div className="space-y-2 rounded-xl bg-stone-100 p-3" data-testid="settle-worked">
-          <p className="text-sm text-stone-800">What worked?</p>
-          <div className="flex flex-wrap gap-2">
-            {[...tried.map((t) => t.method), ON_HER_OWN].map((v) => (
-              <button key={v} type="button" onClick={() => setChoosing(v)} aria-pressed={choosing === v} className={chip(choosing === v)}>
-                {methodLabel(v)}
-              </button>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={() => void asleep(choosing)}
-            disabled={busy}
-            data-testid="settle-worked-save"
-            className="w-full rounded-xl bg-violet-600 py-3 text-base font-medium text-white disabled:opacity-50"
-          >
-            Asleep
-          </button>
-        </div>
-      ) : (
-        <button
-          type="button"
-          // Two or more tried: ask which one did it (the last is preselected).
-          onClick={() => (tried.length >= 2 ? setChoosing(defaultWorked(tried)) : void asleep(defaultWorked(tried)))}
-          disabled={busy}
-          data-testid="settle-asleep"
-          className="w-full rounded-xl bg-violet-600 py-4 text-lg font-medium text-white disabled:opacity-50"
-        >
-          Asleep
-        </button>
-      )}
+      <button
+        type="button"
+        onClick={() => void asleep()}
+        disabled={busy}
+        data-testid="settle-asleep"
+        className="w-full rounded-xl bg-violet-600 py-4 text-lg font-medium text-white disabled:opacity-50"
+      >
+        Asleep
+      </button>
       <button type="button" onClick={() => void stop()} disabled={busy} className="w-full text-sm text-stone-500" data-testid="settle-stop">
         Stop — not asleep
       </button>
